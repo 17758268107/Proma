@@ -212,7 +212,9 @@ export class PiUtilityAdapter {
 
     if (request.method === AGENT_RUNTIME_METHODS.CAPABILITY_CUSTOM_TOOL) {
       const toolName = String(payload?.toolName ?? '')
+      // 0.25.62：MCP 工具单独走 workspaceMcpTools 通道，两者共用一个代理回调。
       const tool = pending.input.customTools?.find((candidate) => candidate.name === toolName)
+        ?? pending.input.workspaceMcpTools?.find((candidate) => candidate.name === toolName)
       if (!tool) throw new Error(`No custom tool handler: ${toolName}`)
       const controller = new AbortController()
       this.capabilityAbortControllers.set(request.requestId, { controller, queryId: pending.queryId })
@@ -321,6 +323,7 @@ function serializeQueryInput(input: PiAgentQueryOptions): Record<string, unknown
     abortSignal: _abortSignal,
     canUseTool: _canUseTool,
     customTools,
+    workspaceMcpTools,
     onSessionId: _onSessionId,
     onPiEntryBindings: _onPiEntryBindings,
     onModelResolved: _onModelResolved,
@@ -332,13 +335,16 @@ function serializeQueryInput(input: PiAgentQueryOptions): Record<string, unknown
     onXaiOAuthCredentialsRefreshed: _onXaiOAuthCredentialsRefreshed,
     ...serializable
   } = input
-  const serializedCustomTools = (customTools ?? []).map((tool) => {
+  const serializeTool = (tool: PiAgentQueryOptions['customTools'] extends (infer T)[] | undefined ? T : never): Record<string, unknown> => {
     const { execute: _execute, ...descriptor } = tool as unknown as Record<string, unknown>
     return descriptor
-  })
+  }
+  const serializedCustomTools = (customTools ?? []).map(serializeTool)
+  const serializedWorkspaceMcpTools = (workspaceMcpTools ?? []).map(serializeTool)
   return {
     ...serializable,
     ...(serializedCustomTools.length > 0 ? { customTools: serializedCustomTools } : {}),
+    ...(serializedWorkspaceMcpTools.length > 0 ? { workspaceMcpTools: serializedWorkspaceMcpTools } : {}),
   }
 }
 

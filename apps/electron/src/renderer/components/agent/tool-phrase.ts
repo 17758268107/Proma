@@ -293,6 +293,14 @@ export function getToolPhrase(toolName: string, input: Record<string, unknown>):
       return phrase('更新待办')
     }
 
+    case 'TaskWrite': {
+      const todos = input.todos
+      if (Array.isArray(todos)) {
+        return phrase(`更新任务清单 ${todos.length} 项`)
+      }
+      return phrase('更新任务清单')
+    }
+
     case 'TodoRead': {
       return phrase('读取待办')
     }

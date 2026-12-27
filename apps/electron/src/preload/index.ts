@@ -6,11 +6,13 @@
  */
 
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { IPC_CHANNELS, CHANNEL_IPC_CHANNELS, CHAT_IPC_CHANNELS, AGENT_IPC_CHANNELS, ENVIRONMENT_IPC_CHANNELS, INSTALLER_IPC_CHANNELS, PROXY_IPC_CHANNELS, GITHUB_RELEASE_IPC_CHANNELS, PROMA_CHANGELOG_IPC_CHANNELS, SYSTEM_PROMPT_IPC_CHANNELS, CHAT_TOOL_IPC_CHANNELS, FEISHU_IPC_CHANNELS, DINGTALK_IPC_CHANNELS, SLACK_IPC_CHANNELS, WECHAT_IPC_CHANNELS, AUTOMATION_IPC_CHANNELS, BOT_IPC_CHANNELS, PLANNING_IPC_CHANNELS, VAULT_IPC_CHANNELS, TERMINAL_IPC_CHANNELS, PROMA_SELF_OPERATE_IPC_CHANNELS, COMPUTER_USE_IPC_CHANNELS, HISTORY_CHAT_IPC_CHANNELS } from '@proma/shared'
+import { IPC_CHANNELS, CHANNEL_IPC_CHANNELS, PLAN_QUOTA_IPC_CHANNELS, CHAT_IPC_CHANNELS, AGENT_IPC_CHANNELS, ENVIRONMENT_IPC_CHANNELS, INSTALLER_IPC_CHANNELS, PROXY_IPC_CHANNELS, GITHUB_RELEASE_IPC_CHANNELS, PROMA_CHANGELOG_IPC_CHANNELS, SYSTEM_PROMPT_IPC_CHANNELS, CHAT_TOOL_IPC_CHANNELS, FEISHU_IPC_CHANNELS, DINGTALK_IPC_CHANNELS, SLACK_IPC_CHANNELS, WECHAT_IPC_CHANNELS, AUTOMATION_IPC_CHANNELS, BOT_IPC_CHANNELS, PLANNING_IPC_CHANNELS, VAULT_IPC_CHANNELS, TERMINAL_IPC_CHANNELS, PROMA_SELF_OPERATE_IPC_CHANNELS, COMPUTER_USE_IPC_CHANNELS, HISTORY_CHAT_IPC_CHANNELS } from '@proma/shared'
 import { USER_PROFILE_IPC_CHANNELS, SETTINGS_IPC_CHANNELS, SCRATCH_PAD_IPC_CHANNELS, APP_ICON_IPC_CHANNELS, DOCK_BADGE_IPC_CHANNELS, STORAGE_IPC_CHANNELS, WEB_SEARCH_IPC_CHANNELS, IMAGE_GEN_IPC_CHANNELS } from '../types'
 // 企业 Skills（本地共享目录形式的团队共享库）：单独成行导入，不改动上一行既有 import
 import { ENTERPRISE_SKILLS_IPC_CHANNELS } from '../types'
 import type { EnterpriseSkillInstallInput, EnterpriseSkillInstallResult, EnterpriseSkillPreview, EnterpriseSkillSummary } from '../types'
+import { WECOM_IPC_CHANNELS } from '../types'
+import type { WeComBotConfigInput, WeComBotBridgeState } from '../types'
 import type {
   RuntimeStatus,
   GitRepoStatus,
@@ -382,8 +384,17 @@ export interface ElectronAPI {
   /** 从供应商拉取可用模型列表（直接传入凭证，无需已保存渠道） */
   fetchModels: (input: FetchModelsInput) => Promise<FetchModelsResult>
 
-  /** 查询渠道订阅 Plan 额度 */
+  /** 单渠道订阅 Plan 额度直查（对齐官方 channel:get-plan-quota，hover 详情用） */
   getChannelPlanQuota: (channelId: string) => Promise<ChannelPlanQuotaResult>
+
+  /** 订阅额度全量快照（对齐官方 plan-quota:get-snapshot） */
+  getPlanQuotaSnapshot: () => Promise<import('@proma/shared').PlanQuotaSnapshot>
+
+  /** 手动全量刷新订阅额度（对齐官方 plan-quota:refresh），返回刷新后的全量快照 */
+  refreshPlanQuota: () => Promise<import('@proma/shared').PlanQuotaSnapshot>
+
+  /** 订阅主进程额度全量快照变更推送（对齐官方 plan-quota:changed）。返回取消订阅函数。 */
+  onPlanQuotaChanged: (callback: (snapshot: import('@proma/shared').PlanQuotaSnapshot) => void) => () => void
 
   /** 发起 ChatGPT (Codex) OAuth 登录，返回序列化凭据（作为 apiKey 存储） */
   codexOAuthLogin: (method?: import('@proma/shared').CodexOAuthLoginMethod) => Promise<CodexOAuthLoginResult>
@@ -1340,6 +1351,27 @@ export interface ElectronAPI {
   /** 获取多 Bot 状态 */
   getDingTalkMultiStatus: () => Promise<import('@proma/shared').DingTalkMultiBridgeState>
 
+  // ===== 企业微信集成 =====
+
+  /** 获取多 Bot 配置 */
+  getWeComMultiConfig: () => Promise<import('../types').WeComMultiBotConfig>
+  /** 保存单个 Bot 配置 */
+  saveWeComBotConfig: (input: import('../types').WeComBotConfigInput) => Promise<import('../types').WeComBotConfig>
+  /** 获取单个 Bot 解密后的机器人 Secret */
+  getDecryptedWeComBotSecret: (botId: string) => Promise<string>
+  /** 删除 Bot */
+  removeWeComBot: (botId: string) => Promise<boolean>
+  /** 测试机器人凭据 */
+  testWeComConnection: (botId: string, secret: string) => Promise<import('../types').WeComTestResult>
+  /** 启动单个 Bot */
+  startWeComBot: (botId: string) => Promise<void>
+  /** 停止单个 Bot */
+  stopWeComBot: (botId: string) => Promise<void>
+  /** 获取多 Bot 状态 */
+  getWeComMultiStatus: () => Promise<import('../types').WeComMultiBridgeState>
+  /** 订阅 Bridge 状态变化 */
+  onWeComStatusChanged: (callback: (state: import('../types').WeComBotBridgeState) => void) => () => void
+
   // ===== Slack 集成 =====
 
   getSlackConfig: () => Promise<import('@proma/shared').SlackSettingsConfig>
@@ -1778,6 +1810,20 @@ const electronAPI: ElectronAPI = {
 
   getChannelPlanQuota: (channelId: string) => {
     return ipcRenderer.invoke(CHANNEL_IPC_CHANNELS.GET_PLAN_QUOTA, channelId)
+  },
+
+  getPlanQuotaSnapshot: () => {
+    return ipcRenderer.invoke(PLAN_QUOTA_IPC_CHANNELS.GET_SNAPSHOT)
+  },
+
+  refreshPlanQuota: () => {
+    return ipcRenderer.invoke(PLAN_QUOTA_IPC_CHANNELS.REFRESH)
+  },
+
+  onPlanQuotaChanged: (callback: (snapshot: import('@proma/shared').PlanQuotaSnapshot) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, snapshot: import('@proma/shared').PlanQuotaSnapshot) => callback(snapshot)
+    ipcRenderer.on(PLAN_QUOTA_IPC_CHANNELS.CHANGED, listener)
+    return () => ipcRenderer.removeListener(PLAN_QUOTA_IPC_CHANNELS.CHANGED, listener)
   },
 
   codexOAuthLogin: (method?: import('@proma/shared').CodexOAuthLoginMethod) => {
@@ -3237,6 +3283,46 @@ const electronAPI: ElectronAPI = {
     return ipcRenderer.invoke(DINGTALK_IPC_CHANNELS.GET_MULTI_STATUS)
   },
 
+  // ===== 企业微信集成 =====
+
+  getWeComMultiConfig: () => {
+    return ipcRenderer.invoke(WECOM_IPC_CHANNELS.GET_MULTI_CONFIG)
+  },
+
+  saveWeComBotConfig: (input: WeComBotConfigInput) => {
+    return ipcRenderer.invoke(WECOM_IPC_CHANNELS.SAVE_BOT_CONFIG, input)
+  },
+
+  getDecryptedWeComBotSecret: (botId: string) => {
+    return ipcRenderer.invoke(WECOM_IPC_CHANNELS.GET_BOT_DECRYPTED_SECRET, botId)
+  },
+
+  removeWeComBot: (botId: string) => {
+    return ipcRenderer.invoke(WECOM_IPC_CHANNELS.REMOVE_BOT, botId)
+  },
+
+  testWeComConnection: (botId: string, secret: string) => {
+    return ipcRenderer.invoke(WECOM_IPC_CHANNELS.TEST_CONNECTION, botId, secret)
+  },
+
+  startWeComBot: (botId: string) => {
+    return ipcRenderer.invoke(WECOM_IPC_CHANNELS.START_BOT, botId)
+  },
+
+  stopWeComBot: (botId: string) => {
+    return ipcRenderer.invoke(WECOM_IPC_CHANNELS.STOP_BOT, botId)
+  },
+
+  getWeComMultiStatus: () => {
+    return ipcRenderer.invoke(WECOM_IPC_CHANNELS.GET_MULTI_STATUS)
+  },
+
+  onWeComStatusChanged: (callback: (state: WeComBotBridgeState) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: WeComBotBridgeState): void => callback(state)
+    ipcRenderer.on(WECOM_IPC_CHANNELS.STATUS_CHANGED, listener)
+    return () => { ipcRenderer.removeListener(WECOM_IPC_CHANNELS.STATUS_CHANGED, listener) }
+  },
+
   onMenuCloseTab: (callback: () => void) => {
     const listener = (): void => callback()
     ipcRenderer.on('menu:close-tab', listener)
@@ -3515,16 +3601,162 @@ const electronAPI: ElectronAPI = {
   deleteOpenApiKey: (id: string) => ipcRenderer.invoke(OPEN_API_IPC_CHANNELS.DELETE_KEY, id),
 }
 
+// ===== Proma Bot 引擎（Stage D 强行移植 · D8a）=====
+// 通道常量来自 src/types/bot/ipc.ts；owner 由 main 侧固定为本地单用户，渲染端不传。
+const botOn = <T>(channel: string, callback: (payload: T) => void): (() => void) => {
+  const listener = (_event: Electron.IpcRendererEvent, payload: T): void => callback(payload)
+  ipcRenderer.on(channel, listener)
+  return () => ipcRenderer.removeListener(channel, listener)
+}
+
+const promaBotApi = {
+  // ── Bot 档案 / 对话 / 额度 ──
+  listBots: () => ipcRenderer.invoke(BOT_ENGINE_IPC.list),
+  createBot: (input: unknown) => ipcRenderer.invoke(BOT_ENGINE_IPC.create, input),
+  removeBot: (botId: string, removal?: unknown) => ipcRenderer.invoke(BOT_ENGINE_IPC.remove, botId, removal),
+  updateBotProfile: (botId: string, profile: unknown) => ipcRenderer.invoke(BOT_ENGINE_IPC.updateProfile, botId, profile),
+  updateBotIdentity: (botId: string, identity: unknown) => ipcRenderer.invoke(BOT_ENGINE_IPC.updateIdentity, botId, identity),
+  readBotHistory: (botId: string, request: unknown, known?: unknown) => ipcRenderer.invoke(BOT_ENGINE_IPC.history, botId, request, known),
+  submitBotTurn: (botId: string, text: string, draftIds?: string[], autoCaption?: boolean) =>
+    ipcRenderer.invoke(BOT_ENGINE_IPC.submit, botId, text, draftIds, autoCaption),
+  sendBotMessage: (botId: string, text: string, draftIds?: string[], route?: unknown, autoCaption?: boolean) =>
+    ipcRenderer.invoke(BOT_ENGINE_IPC.send, botId, text, draftIds, route, autoCaption),
+  remindBot: (botId: string, claim: unknown, route?: unknown) => ipcRenderer.invoke(BOT_ENGINE_IPC.remind, botId, claim, route),
+  introduceBot: (botId: string, route?: unknown) => ipcRenderer.invoke(BOT_ENGINE_IPC.introduce, botId, route),
+  botOverview: () => ipcRenderer.invoke(BOT_ENGINE_IPC.overview),
+  botRunning: () => ipcRenderer.invoke(BOT_ENGINE_IPC.running),
+  botActivity: (botId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.activity, botId),
+  /**
+   * 任务板快照（看板条目 + 步骤 + 执行者 + 慢/介入标记）。
+   * 返回 `BotTaskBoardSnapshot`（src/types/bot/task.ts）：只含可见文本与状态，不含 main 内部路径。
+   */
+  botTaskBoard: (botId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.taskBoard, botId),
+  botChatAccess: (botId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.chatAccess, botId),
+  botCredits: (botId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.credits, botId),
+  resetBotSession: () => ipcRenderer.invoke(BOT_ENGINE_IPC.resetSession),
+
+  // ── 任务运行时 ──
+  answerTaskDecision: (botId: string, taskId: string, requestId: string, answer: unknown) =>
+    ipcRenderer.invoke(BOT_ENGINE_IPC.answerDecision, botId, taskId, requestId, answer),
+  retryTaskReport: (botId: string, taskId: string, reportId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.retryReport, botId, taskId, reportId),
+  resolveTaskIntervention: (botId: string, taskId: string, requestId: string, allow: boolean) =>
+    ipcRenderer.invoke(BOT_ENGINE_IPC.resolveIntervention, botId, taskId, requestId, allow),
+  purgeArchivedTasks: (botId: string, before: number) => ipcRenderer.invoke(BOT_ENGINE_IPC.purgeArchivedTasks, botId, before),
+  runRoutine: (input: unknown) => ipcRenderer.invoke(BOT_ENGINE_IPC.runRoutine, input),
+  revokeRoutineReports: (botId: string, planId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.revokeRoutineReports, botId, planId),
+  purgeRoutine: (botId: string, planId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.purgeRoutine, botId, planId),
+
+  // ── 资料库 ──
+  libraryList: (botId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryList, botId),
+  libraryListNotes: (botId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryListNotes, botId),
+  libraryStagePath: (botId: string, srcPath: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryStagePath, botId, srcPath),
+  libraryStageBytes: (botId: string, bytes: Uint8Array, name: string, mimeType: string) =>
+    ipcRenderer.invoke(BOT_ENGINE_IPC.libraryStageBytes, botId, bytes, name, mimeType),
+  libraryDraftContent: (botId: string, draftId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryDraftContent, botId, draftId),
+  libraryDropDraft: (botId: string, draftId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryDropDraft, botId, draftId),
+  copySavedDraft: (botId: string, draftId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.copySavedDraft, botId, draftId),
+  librarySweepDrafts: (botId: string, keep?: string[], olderThanMs?: number) =>
+    ipcRenderer.invoke(BOT_ENGINE_IPC.librarySweepDrafts, botId, keep, olderThanMs),
+  libraryStar: (botId: string, itemId: string, value: boolean) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryStar, botId, itemId, value),
+  libraryRemove: (botId: string, itemId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryRemove, botId, itemId),
+  libraryRead: (botId: string, itemId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryRead, botId, itemId),
+  libraryReadBytes: (botId: string, itemId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryReadBytes, botId, itemId) as Promise<Uint8Array>,
+  libraryWrite: (botId: string, itemId: string, content: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryWrite, botId, itemId, content),
+  htmlPreview: (botId: string, itemId: string, force?: boolean) => ipcRenderer.invoke(BOT_ENGINE_IPC.htmlPreview, botId, itemId, force),
+  deliveredFile: (botId: string, itemId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.deliveredFile, botId, itemId),
+  publishNotice: (notice: Record<string, unknown>) => ipcRenderer.invoke(BOT_ENGINE_IPC.publishNotice, notice),
+
+  // ── 官方补齐：资料库富媒体 / 预览（对齐官方 BOT_IPC；owner 由 main 注入，不传 expected）──
+  /** 官方 librarySave：把条目另存为用户选定的本地文件（弹系统另存为）。 */
+  librarySaveItem: (botId: string, itemId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.librarySave, botId, itemId),
+  /** 官方 libraryOpen：系统默认应用打开条目文件。 */
+  libraryOpenItem: (botId: string, itemId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryOpen, botId, itemId),
+  /** 官方 libraryReveal：在文件夹中显示条目文件。 */
+  libraryRevealItem: (botId: string, itemId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryReveal, botId, itemId),
+  /** 官方 libraryOffice：Office 文档转 HTML 预览（{html, htmlUrl?} | null）。 */
+  libraryOffice: (botId: string, itemId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryOffice, botId, itemId),
+  /** 官方 libraryShowNote：单条笔记预览。 */
+  libraryShowNote: (botId: string, itemId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryShowNote, botId, itemId),
+  /** 官方 libraryCheckAccess：条目文件可读性探测（不可读时 reject）。 */
+  libraryCheckAccess: (botId: string, itemId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryCheckAccess, botId, itemId),
+  /** 官方 libraryImageThumbnail：本地缩略图（{bytes, mimeType} | null）。 */
+  libraryImageThumbnail: (botId: string, itemId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryImageThumbnail, botId, itemId),
+  /** 官方 libraryImageUrl：图片一次性本地授权地址（proma-file://），用完调 libraryReleaseMediaUrl。 */
+  libraryImageUrl: (botId: string, itemId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryImageUrl, botId, itemId),
+  /** 官方 libraryVideoUrl：视频一次性本地授权地址（proma-file://）。 */
+  libraryVideoUrl: (botId: string, itemId: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryVideoUrl, botId, itemId),
+  /** 官方 libraryReleaseMediaUrl：归还图片/视频地址的授权租约。 */
+  libraryReleaseMediaUrl: (url: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.libraryReleaseMediaUrl, url),
+  /** 官方 open-html-preview：带 lease 打开 HTML 预览，返回 { tabId }。 */
+  openBotHtmlPreview: (botId: string, itemId: string, lease: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.openHtmlPreview, botId, itemId, lease),
+  /** 官方 close-html-preview：按 lease 关闭 HTML 预览。 */
+  closeBotHtmlPreview: (lease: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.closeHtmlPreview, lease),
+  /**
+   * 官方 browser-guest 握手：主进程请求挂载一个隔离 guest（HTML 离线包预览），
+   * 渲染端据此建 <webview src="about:blank#<lease>" partition="<partition>">。
+   */
+  onBrowserGuestMount: (callback: (payload: { sessionId: string; tabId: string; lease: string; partition: string }) => void) =>
+    botOn<{ sessionId: string; tabId: string; lease: string; partition: string }>('browser:guest-mount', callback),
+  /** 官方 browser-guest 握手：主进程要求释放（关闭/超时/分区不符），渲染端移除对应 <webview>。 */
+  onBrowserGuestRelease: (callback: (payload: { tabId: string }) => void) =>
+    botOn<{ tabId: string }>('browser:guest-release', callback),
+
+  // ── 官方补齐：模型路由 / 窗口 / 存储 / 横幅 / 排序 / 待处理 ──
+  // 官方 preload 带 expected（云会话号）参数，本地单用户由 main 注入 owner，故省略。
+  botModelState: (botId?: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.getModelState, botId),
+  setBotModel: (botId: string, choice: unknown) => ipcRenderer.invoke(BOT_ENGINE_IPC.setModel, botId, choice),
+  ensureDefaultBot: () => ipcRenderer.invoke(BOT_ENGINE_IPC.ensureDefault),
+  openBotWindow: (botId?: string) => ipcRenderer.invoke(BOT_ENGINE_IPC.openWindow, botId),
+  botStorageStats: () => ipcRenderer.invoke(BOT_ENGINE_IPC.storageStats),
+  testBotBanner: () => ipcRenderer.invoke(BOT_ENGINE_IPC.testBanner),
+  openBotBannerSettings: () => ipcRenderer.invoke(BOT_ENGINE_IPC.openBannerSettings),
+  setBotOrder: (ids: string[]) => ipcRenderer.invoke(BOT_ENGINE_IPC.setOrder, ids),
+  botIncoming: () => ipcRenderer.invoke(BOT_ENGINE_IPC.incoming),
+
+  // ── 例行（D5）──
+  routineCommand: (botId: string | null, cmd: unknown) => ipcRenderer.invoke(BOT_ROUTINE_IPC.command, botId, cmd),
+  routineArchive: (botId: string, query: unknown) => ipcRenderer.invoke(BOT_ROUTINE_IPC.archive, botId, query),
+  takeRoutineNotice: () => ipcRenderer.invoke(BOT_ROUTINE_IPC.takeNotice),
+  onRoutineChanged: (callback: (payload: unknown) => void) => botOn(BOT_ROUTINE_IPC.changed, callback),
+
+  // ── 通知（D7）──
+  botUnread: () => ipcRenderer.invoke(BOT_NOTICE_IPC.unread),
+  botUnreadTarget: (botId: string) => ipcRenderer.invoke(BOT_NOTICE_IPC.unreadTarget, botId),
+  takeBotNoticeTarget: () => ipcRenderer.invoke(BOT_NOTICE_IPC.takeTarget),
+  readBotNotice: (botId: string, through: number) => ipcRenderer.invoke(BOT_NOTICE_IPC.read, botId, through),
+  setBotNoticeView: (botId: string | null) => ipcRenderer.invoke(BOT_NOTICE_IPC.setView, botId),
+  forgetBotNotice: (botId: string) => ipcRenderer.invoke(BOT_NOTICE_IPC.forget, botId),
+  onBotNoticeChanged: (callback: (payload: unknown) => void) => botOn(BOT_NOTICE_IPC.changed, callback),
+  onBotNoticeTarget: (callback: (payload: unknown) => void) => botOn(BOT_NOTICE_IPC.target, callback),
+
+  // ── 推送订阅 ──
+  onBotChatEvent: (callback: (payload: unknown) => void) => botOn(BOT_ENGINE_IPC.chatEvent, callback),
+  onBotRunningChanged: (callback: (payload: unknown) => void) => botOn(BOT_ENGINE_IPC.runningChanged, callback),
+  onBotActivityChanged: (callback: (payload: unknown) => void) => botOn(BOT_ENGINE_IPC.activityChanged, callback),
+  onBotTasksChanged: (callback: (payload: unknown) => void) => botOn(BOT_ENGINE_IPC.tasksChanged, callback),
+  onBotLibraryChanged: (callback: (payload: unknown) => void) => botOn(BOT_ENGINE_IPC.libraryChanged, callback),
+  onBotPeerCreated: (callback: (payload: unknown) => void) => botOn(BOT_ENGINE_IPC.peerCreated, callback),
+  /** 官方 modelChanged：换了 Bot 用的模型后推（不带给体，界面自己重读 botModelState）。 */
+  onBotModelChanged: (callback: () => void) => botOn(BOT_ENGINE_IPC.modelChanged, callback),
+  /** 官方 incomingChanged：待处理消息集合变了。 */
+  onBotIncomingChanged: (callback: () => void) => botOn(BOT_ENGINE_IPC.incomingChanged, callback),
+}
+
 // 将 API 暴露到渲染进程的 window 对象上
 contextBridge.exposeInMainWorld('electronAPI', electronAPI)
+contextBridge.exposeInMainWorld('promaBotApi', promaBotApi)
 
 // 扩展 Window 接口的类型定义
 declare global {
   interface Window {
     electronAPI: ElectronAPI
+    promaBotApi: typeof promaBotApi
   }
 }
 
 // 开放 API：单独追加导入，避免改动文件头部既有 import 行（ESM 顶层 import 会自动提升）。
 import { OPEN_API_IPC_CHANNELS } from '../types'
 import type { CreateLocalApiKeyInput, CreatedLocalApiKey, LocalApiKeyView, OpenApiServerStatus } from '../types'
+
+// Proma Bot 引擎：同上，追加导入以免改动文件头部既有 import 行。
+import { BOT_ENGINE_IPC, BOT_NOTICE_IPC, BOT_ROUTINE_IPC } from '../types/bot/ipc'

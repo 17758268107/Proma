@@ -41,6 +41,9 @@ export function getSettings(): AppSettings {
       claudeCacheWarmingEnabled: true,
       trayAgentStatusEnabled: false,
       sidebarUsageBadgeEnabled: false,
+      botEnabled: false,
+      botComputerUseEnabled: false,
+      botCustomModelEnabled: false,
       productivityTools: normalizeProductivityToolsSettings(undefined),
       promaSelfOperate: normalizePromaSelfOperateSettings(undefined),
       computerUse: normalizeComputerUseSettings(undefined),
@@ -105,6 +108,12 @@ export function getSettings(): AppSettings {
       trayAgentStatusEnabled: typeof settings.trayAgentStatusEnabled === 'boolean' ? settings.trayAgentStatusEnabled : false,
       // 左下角用量常驻显示缺省 false
       sidebarUsageBadgeEnabled: typeof settings.sidebarUsageBadgeEnabled === 'boolean' ? settings.sidebarUsageBadgeEnabled : false,
+      // Stage D Bot 引擎总开关缺省 false：未显式开启不得启用任何 Bot 能力
+      botEnabled: typeof settings.botEnabled === 'boolean' ? settings.botEnabled : false,
+      // Bot 使用 Computer Use 缺省 false（能控制键鼠，必须显式开启）
+      botComputerUseEnabled: typeof settings.botComputerUseEnabled === 'boolean' ? settings.botComputerUseEnabled : false,
+      // Bot 自定义模型缺省 false：BYOK 路由必须由用户显式开启
+      botCustomModelEnabled: typeof settings.botCustomModelEnabled === 'boolean' ? settings.botCustomModelEnabled : false,
       // 缺省全部开启：老配置文件不会因升级意外隐藏生产力工具。
       productivityTools: normalizeProductivityToolsSettings(data.productivityTools),
       // 缺省关闭：老配置文件与脏数据都不会意外把自操作能力打开。
@@ -149,6 +158,9 @@ export function getSettings(): AppSettings {
       claudeCacheWarmingEnabled: true,
       trayAgentStatusEnabled: false,
       sidebarUsageBadgeEnabled: false,
+      botEnabled: false,
+      botComputerUseEnabled: false,
+      botCustomModelEnabled: false,
       productivityTools: normalizeProductivityToolsSettings(undefined),
       promaSelfOperate: normalizePromaSelfOperateSettings(undefined),
       computerUse: normalizeComputerUseSettings(undefined),

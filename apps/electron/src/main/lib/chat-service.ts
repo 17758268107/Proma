@@ -19,7 +19,6 @@ import type { ChatSendInput, ChatMessage, GenerateTitleInput, FileAttachment, Ch
 import {
   getAdapter,
   streamSSE,
-  fetchTitle,
 } from '@proma/core'
 import type { ImageAttachmentData, ContinuationMessage } from '@proma/core'
 import { listChannels, resolveChannelRuntimeApiKey } from './channel-manager'
@@ -30,7 +29,8 @@ import { getFetchFn } from './proxy-fetch'
 import { getEffectiveProxyUrl } from './proxy-settings-service'
 import { getEnabledTools } from './chat-tool-registry'
 import { executeToolCalls } from './chat-tool-executor'
-import { createFallbackTitle, sanitizeGeneratedTitle, SHORT_MESSAGE_THRESHOLD, TITLE_PROMPT } from './title-generation'
+import { createFallbackTitle, sanitizeGeneratedTitle, shouldFallbackToInputTitle, SHORT_MESSAGE_THRESHOLD, TITLE_PROMPT } from './title-generation'
+import { fetchGeneratedTitle } from './title-request'
 
 /** 活跃的 AbortController 映射（conversationId → controller） */
 const activeControllers = new Map<string, AbortController>()
@@ -614,8 +614,8 @@ export async function generateTitle(input: GenerateTitleInput): Promise<string |
     apiKey = await resolveChannelRuntimeApiKey(channelId)
   } catch {
     console.warn('[标题生成] 解密 API Key 失败')
-    // 自定义渠道无法解密也仍要完成重命名，避免对话长期停在默认标题。
-    return (channel.provider === 'custom') ? createFallbackTitle(userMessage) : null
+    // 标题兜底渠道（含 Kimi / 自定义）无法解密也仍要完成重命名，避免对话长期停在默认标题。
+    return shouldFallbackToInputTitle(channel.provider) ? createFallbackTitle(userMessage) : null
   }
 
   try {
@@ -629,19 +629,19 @@ export async function generateTitle(input: GenerateTitleInput): Promise<string |
 
     const proxyUrl = await getEffectiveProxyUrl()
     const fetchFn = getFetchFn(proxyUrl)
-    const title = await fetchTitle(request, adapter, fetchFn)
+    const title = await fetchGeneratedTitle(request, channel.provider, fetchFn)
     const result = title ? sanitizeGeneratedTitle(title) : null
     if (!result) {
       console.warn('[标题生成] API 未返回可用标题')
-      // 自定义渠道的服务端偶发返回空标题时，仍要完成重命名，避免对话长期停在默认标题。
-      return (channel.provider === 'custom') ? createFallbackTitle(userMessage) : null
+      // 标题兜底渠道的服务端偶发返回空标题（或只有推理片段）时，仍要完成重命名，避免对话长期停在默认标题。
+      return shouldFallbackToInputTitle(channel.provider) ? createFallbackTitle(userMessage) : null
     }
 
     console.log('[标题生成] 成功生成标题:', result)
     return result
   } catch (error) {
     console.warn('[标题生成] 请求失败:', error)
-    // 自定义渠道的服务端偶发返回空标题/异常响应/超时，异常路径同样要完成重命名。
-    return (channel.provider === 'custom') ? createFallbackTitle(userMessage) : null
+    // 标题兜底渠道的服务端偶发返回空标题/异常响应/超时，异常路径同样要完成重命名。
+    return shouldFallbackToInputTitle(channel.provider) ? createFallbackTitle(userMessage) : null
   }
 }

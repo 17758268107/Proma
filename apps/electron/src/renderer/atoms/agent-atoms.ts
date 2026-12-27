@@ -176,16 +176,16 @@ function upsertRetryAttempt(history: RetryAttempt[], attempt: RetryAttempt): Ret
 }
 
 /**
- * 合并同层 TodoWrite 活动：多次调用只保留最新 input，置底显示
+ * 合并同层 TodoWrite / TaskWrite 活动：多次调用只保留最新 input，置底显示
  *
- * TodoWrite 每次调用都包含完整的 todo 列表，只需展示最新状态。
+ * 两者都是整表替换式提交，只需展示最新状态。
  */
 function mergeTodoWrites(activities: ToolActivity[]): ToolActivity[] {
   const todoWrites: ToolActivity[] = []
   const others: ToolActivity[] = []
 
   for (const a of activities) {
-    if (a.toolName === 'TodoWrite') {
+    if (a.toolName === 'TodoWrite' || a.toolName === 'TaskWrite') {
       todoWrites.push(a)
     } else {
       others.push(a)

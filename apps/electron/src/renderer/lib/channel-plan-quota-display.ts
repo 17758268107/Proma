@@ -53,7 +53,11 @@ export function getPlanQuotaDisplay(quota: ChannelPlanQuotaResult | null, provid
 
   const primary = [quota.windows.find((window) => window.type === '5h'), quota.windows.find((window) => window.type === 'weekly')]
     .filter((window): window is ChannelPlanQuotaWindow => Boolean(window))
-  const summary = (primary.length > 0 ? primary : quota.windows.slice(0, 2)).map(formatWindow).join(' · ')
+  // 无 5h/weekly 时展示前两个窗口；有则把剩余名额留给自定义窗口（如 Kimi 共享月度额度），
+  // 让「月度额度胶囊」出现在 summary，而不只是详情行。
+  const custom = primary.length > 0 ? quota.windows.find((window) => window.type === 'custom' || window.type === 'monthly') : undefined
+  const capsule = (primary.length > 0 ? (custom ? [...primary, custom] : primary) : quota.windows.slice(0, 2)).slice(0, 2)
+  const summary = capsule.map(formatWindow).join(' · ')
   const details = quota.windows.map((window) => `${window.label}: ${formatPlanQuotaWindowValue(window, provider)}`).join('\n')
   return { summary, title: `${quota.planName ?? '订阅额度'}\n${details}`, muted: false }
 }

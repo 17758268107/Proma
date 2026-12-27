@@ -100,7 +100,8 @@ const isWorkspaceMemoryWindow = new URLSearchParams(window.location.search).get(
 const isDetachedSessionWindow = new URLSearchParams(window.location.search).get('window') === 'agent-session'
 const isDetachedExplorationWindow = new URLSearchParams(window.location.search).get('window') === 'exploration-session'
 const isComputerUsePreviewWindow = new URLSearchParams(window.location.search).get('window') === 'computer-use-preview'
-const isMainWindow = !isQuickTaskWindow && !isVoiceDictationIndicatorWindow && !isDetachedPreviewWindow && !isWorkspaceMemoryWindow && !isDetachedSessionWindow && !isDetachedExplorationWindow && !isComputerUsePreviewWindow
+const isBotWindow = new URLSearchParams(window.location.search).get('window') === 'bot'
+const isMainWindow = !isQuickTaskWindow && !isVoiceDictationIndicatorWindow && !isDetachedPreviewWindow && !isWorkspaceMemoryWindow && !isDetachedSessionWindow && !isDetachedExplorationWindow && !isComputerUsePreviewWindow && !isBotWindow
 
 initializePerformanceMonitor()
 
@@ -1104,6 +1105,16 @@ function LegacyScratchPadMigrationInitializer(): null {
 }
 
 // ===== 快速任务窗口：轻量渲染 =====
+/** 独立窗口动态入口加载失败时的兜底占位，避免白屏（D8b Bot 窗口使用）。 */
+function renderStaticFallback(message: string): void {
+  const root = document.getElementById('root')
+  if (!root) return
+  const box = document.createElement('div')
+  box.style.cssText = 'display:flex;height:100vh;align-items:center;justify-content:center;padding:24px;font:14px/1.6 system-ui,sans-serif;color:#888;text-align:center'
+  box.textContent = message
+  root.replaceChildren(box)
+}
+
 if (isQuickTaskWindow) {
   import('./components/quick-task/QuickTaskApp').then(({ QuickTaskApp }) => {
     ReactDOM.createRoot(document.getElementById('root')!).render(
@@ -1177,6 +1188,21 @@ if (isQuickTaskWindow) {
         <Toaster position="top-right" offset={{ top: 58, right: 12 }} />
       </React.StrictMode>
     )
+  })
+} else if (isBotWindow) {
+  // Proma Bot 会话窗（D8b）：最小接线，加载失败兜底到静态占位，绝不白屏。
+  import('./components/bot/BotWindowApp').then(({ BotWindowApp }) => {
+    ReactDOM.createRoot(document.getElementById('root')!).render(
+      <React.StrictMode>
+        <ThemeInitializer />
+        <AppErrorBoundary>
+          <BotWindowApp />
+        </AppErrorBoundary>
+      </React.StrictMode>
+    )
+  }).catch((error) => {
+    console.error('[Bot 窗口] 界面模块加载失败:', error)
+    renderStaticFallback('Bot 窗口界面加载失败，请重启 Proma。')
   })
 } else {
   // ===== 主窗口：完整渲染 =====

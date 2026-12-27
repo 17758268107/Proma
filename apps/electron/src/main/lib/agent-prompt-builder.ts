@@ -17,11 +17,9 @@ import type { BrowserUserContextSnapshot } from './browser-controller'
 import { buildHtmlPreviewFocusContext } from './html-preview-focus'
 import type { VaultUserContextSnapshot } from './vault-service'
 import type { ProductivityToolsSettings } from '../../types'
-import { buildBotSystemPrompt } from './bot-prompt'
 
 const WORKFLOW_PROMPT = `## 工作流
-- 需要多个步骤、多个文件或并行/委派时，先用 TaskCreate 建立 3–7 个可见进度项；仅用 TaskUpdate 追加更新，完成后收束状态。
-- 进度必须可感知且及时：TaskCreate 的 \`subject\` 写稳定的任务目标，\`description\` 写清范围或预期产出；开始任务时立即设为 \`in_progress\` 并用 \`activeForm\` 描述正在做的具体动作。每完成一个用户可感知的阶段（如完成调研、读取/检索结束、开始或完成实现、开始验证、进入等待/阻塞）立即 TaskUpdate；阻塞须写明原因，完成须收束状态。不要为每个 token、文件块或重复轮询刷新，避免制造无意义的高频更新。
+- 多步骤工作开始时用 \`TaskWrite\` 提交完整任务清单，随时更新 \`in_progress\` 与 \`completed\`；单步或琐碎任务不必建清单，别用它代替实际执行。
 - 回复中的 fenced code block 必须声明语言；未知文本用 \`text\`。`
 
 /**
@@ -77,8 +75,6 @@ interface SystemPromptContext {
   globalProfilePath?: string
   /** 项目知识每周核验：超过 7 天未核验时为 true，邀请 Agent 核对过期内容。 */
   knowledgeReview?: { needsKnowledgeReview: boolean; knowledgeVerifiedAt?: number }
-  /** Proma Bot 主会话的身份与档案（仅 Bot 会话传入）。 */
-  botPersona?: { name: string; memory: string; botId: string }
 }
 
 function buildWorkspacePaths(
@@ -245,9 +241,6 @@ ${agentsMaintenanceRequirement}
 - 用户说「这个页面」「当前页面」且消息中出现 \`<html_preview_context>\` 时，指的是他右侧正在预览的那个本地 HTML 文件：该块已给出标签 ID 时，直接在那个标签上继续点击、滚动或检查内容，不要为同一文件另开一份；尚未打开时先用 \`BrowserPreviewOpen\` 传该文件路径，再在返回的同一标签上继续。`)
 
   if (vaultPrompt) sections.push(vaultPrompt)
-  if (ctx.botPersona) {
-    sections.push(buildBotSystemPrompt(ctx.botPersona))
-  }
 
   return sections.filter((section): section is string => Boolean(section)).join('\n\n')
 }

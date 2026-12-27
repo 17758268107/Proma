@@ -735,6 +735,16 @@ export function getDingTalkBotBindingsPath(botId: string): string {
   return join(getConfigDir(), `dingtalk-bindings-${botId}.json`)
 }
 
+/** 获取企业微信配置文件路径（~/.proma/wecom.json）。 */
+export function getWeComConfigPath(): string {
+  return join(getConfigDir(), 'wecom.json')
+}
+
+/** 获取某个企业微信 Bot 的聊天绑定持久化路径。 */
+export function getWeComBotBindingsPath(botId: string): string {
+  return join(getConfigDir(), `wecom-bindings-${botId}.json`)
+}
+
 /** 获取 Slack 配置文件路径（~/.proma/slack.json）。 */
 export function getSlackConfigPath(): string {
   return join(getConfigDir(), 'slack.json')
@@ -952,6 +962,123 @@ export function getPlanningDatabasePath(): string {
  */
 export function getBotsPath(): string {
   return join(getConfigDir(), 'bots.json')
+}
+
+// ── Stage D：Bot / Super-Agent 引擎数据目录 ──────────────────────────────
+//
+// 官方布局是 kind 优先：<accountRoot>/bots/{sessions,work,agent,library,tasks}/<botId>
+// + bots/catalog.json（见 slice proma-bot-store.ts 的 botDirs/taskDirs/libraryRootFor）。
+// 本地开源版为单用户（ownerId 固定 'local'），改为 bot 优先布局：
+//   ~/.proma/bots/<ownerId>/catalog.json
+//   ~/.proma/bots/<ownerId>/<botId>/{sessions,work,agent,library,tasks}/
+// 语义与 store.dirs()/taskRoot()/libraryRootFor() 一一对应，目录归属更直观。
+
+/**
+ * 获取 Bot 数据根目录（不存在则创建）
+ *
+ * @returns ~/.proma/bots/
+ */
+export function getBotsRootDir(): string {
+  const dir = join(getConfigDir(), 'bots')
+
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true })
+    console.log(`[配置] 已创建 Bot 数据目录: ${dir}`)
+  }
+
+  return dir
+}
+
+/**
+ * 获取某个 owner 的 Bot 目录（不存在则创建）
+ *
+ * @param ownerId 本地固定为 'local'（见 bot-quota.ts 的 LOCAL_BOT_OWNER）
+ * @returns ~/.proma/bots/{ownerId}/
+ */
+export function getBotsOwnerDir(ownerId: string): string {
+  const dir = join(getBotsRootDir(), ownerId)
+
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true })
+  }
+
+  return dir
+}
+
+/**
+ * 获取 Bot 目录清单（等价于官方 store.dirs + libraryRootFor + taskRoot）
+ *
+ * 对应 slice proma-bot-store.ts：dirs() 返回 { sessionDir, workDir, agentDir }，
+ * 另有 library/ 与 tasks/ 两个兄弟目录（remove() 按 sessions/work/agent/library/tasks 遍历）。
+ *
+ * @returns ~/.proma/bots/{ownerId}/{botId}/ 下的各子目录路径
+ */
+export function getBotDir(ownerId: string, botId: string): {
+  root: string
+  sessionDir: string
+  workDir: string
+  agentDir: string
+  libraryRoot: string
+  taskRoot: string
+} {
+  const root = join(getBotsOwnerDir(ownerId), botId)
+
+  if (!existsSync(root)) {
+    mkdirSync(root, { recursive: true })
+  }
+
+  return {
+    root,
+    sessionDir: join(root, 'sessions'),
+    workDir: join(root, 'work'),
+    agentDir: join(root, 'agent'),
+    libraryRoot: join(root, 'library'),
+    taskRoot: join(root, 'tasks'),
+  }
+}
+
+/** 获取指定 Bot 的会话目录 ~/.proma/bots/{ownerId}/{botId}/sessions/（不存在则创建）。 */
+export function getBotSessionDir(ownerId: string, botId: string): string {
+  const dir = getBotDir(ownerId, botId).sessionDir
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+/** 获取指定 Bot 的工作目录 ~/.proma/bots/{ownerId}/{botId}/work/（不存在则创建）。 */
+export function getBotWorkDir(ownerId: string, botId: string): string {
+  const dir = getBotDir(ownerId, botId).workDir
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+/** 获取指定 Bot 的运行配置目录（含 model/selection.json）~/.proma/bots/{ownerId}/{botId}/agent/（不存在则创建）。 */
+export function getBotAgentDir(ownerId: string, botId: string): string {
+  const dir = getBotDir(ownerId, botId).agentDir
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+/** 获取指定 Bot 的资料库根目录（library-store 的 libraryRootFor 等价物），不存在则创建。 */
+export function getBotLibraryRoot(ownerId: string, botId: string): string {
+  const dir = getBotDir(ownerId, botId).libraryRoot
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+/** 获取指定 Bot 的任务根目录（store.taskRoot 等价物，其下每个 task_xxxxxxxx 一个任务），不存在则创建。 */
+export function getBotTasksRoot(ownerId: string, botId: string): string {
+  const dir = getBotDir(ownerId, botId).taskRoot
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+/**
+ * 获取某个 owner 的 Bot 目录档案文件路径（catalog.json，官方 <accountRoot>/bots/catalog.json 等价物）
+ *
+ * @returns ~/.proma/bots/{ownerId}/catalog.json
+ */
+export function getBotsCatalogPath(ownerId: string): string {
+  return join(getBotsOwnerDir(ownerId), 'catalog.json')
 }
 
 /**

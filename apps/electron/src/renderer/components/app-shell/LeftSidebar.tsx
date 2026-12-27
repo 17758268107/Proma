@@ -1898,8 +1898,14 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
 
   /** 打开 Bot 主会话：与普通会话一致走 openSession，保证 Tab 与视图同步。 */
   const handleOpenBot = React.useCallback((bot: BotRecord): void => {
-    handleSelectAgentSession(bot.sessionId, bot.name)
-  }, [handleSelectAgentSession])
+    // 三层引擎：Bot 对话以普通 chat 标签承载（sessionId = 引擎 Bot ID），
+    // 内容区渲染 BotConversation → submitBotTurn，不再开 Agent 会话。
+    void window.electronAPI.markBotViewed(bot.id).catch(() => undefined)
+    setTabs((current) => current.some((tab) => tab.id === bot.id)
+      ? current
+      : [...current, { id: bot.id, type: 'chat' as const, sessionId: bot.id, title: bot.name }])
+    setActiveTabId(bot.id)
+  }, [setTabs, setActiveTabId])
 
   const clearQuickSwitchHints = React.useCallback((): void => {
     for (const row of quickSwitchHintRowsRef.current) {

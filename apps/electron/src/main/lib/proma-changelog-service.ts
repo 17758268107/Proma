@@ -62,6 +62,52 @@ function normalizeChangelogEntry(raw: RawChangelogItem): PromaChangelogEntry | n
   }
 }
 
+/** 当前应用版本缓存（非 Electron 环境下为空字符串） */
+let cachedAppVersion: string | undefined
+
+/**
+ * 以运行时方式读取当前应用版本。
+ *
+ * 不静态 `import { app } from 'electron'`，避免测试（bun test）在纯 Node 环境
+ * 解析 electron 包时抛出命名导出缺失错误；读取失败时返回空串，调用方跳过过滤。
+ */
+function getCurrentAppVersion(): string {
+  if (cachedAppVersion !== undefined) return cachedAppVersion
+  try {
+    const electron = require('electron') as { app?: { getVersion?: () => string } }
+    cachedAppVersion = typeof electron?.app?.getVersion === 'function' ? electron.app.getVersion() : ''
+  } catch {
+    cachedAppVersion = ''
+  }
+  return cachedAppVersion
+}
+
+/** 把 `v0.25.52` / `0.25.52` 这类版本号拆成数字段数组，缺失段按 0 处理 */
+function parseVersionParts(version: string): number[] {
+  return version
+    .replace(/^v/i, '')
+    .split('.')
+    .map((part) => Number.parseInt(part, 10) || 0)
+}
+
+/**
+ * 判断日志条目版本是否不高于当前应用版本（逐段数值比较）。
+ *
+ * 官方更新日志接口可能提前发布官网尚未上线的新版本条目（如官网上线 0.25.29
+ * 时接口已挂出 v0.25.52），这类超前条目不应展示给当前安装版本。
+ */
+export function isEntryVersionAtMost(entryVersion: string, appVersion: string): boolean {
+  const entry = parseVersionParts(entryVersion)
+  const current = parseVersionParts(appVersion)
+  const length = Math.max(entry.length, current.length)
+  for (let i = 0; i < length; i++) {
+    const entryPart = entry[i] ?? 0
+    const currentPart = current[i] ?? 0
+    if (entryPart !== currentPart) return entryPart < currentPart
+  }
+  return true
+}
+
 /**
  * 拉取公开更新日志分页。
  *
@@ -116,9 +162,17 @@ export async function listPromaChangelog(
   }
 
   const rawItems = Array.isArray(body.changelogs) ? (body.changelogs as RawChangelogItem[]) : []
-  const entries = rawItems
+  const parsedEntries = rawItems
     .map(normalizeChangelogEntry)
     .filter((entry): entry is PromaChangelogEntry => entry !== null)
+  const appVersion = getCurrentAppVersion()
+  const entries = appVersion
+    ? parsedEntries.filter((entry) => {
+        if (isEntryVersionAtMost(entry.version, appVersion)) return true
+        console.log(`[更新日志] 过滤超前版本条目: ${entry.version}（当前版本 ${appVersion}）`)
+        return false
+      })
+    : parsedEntries
   const nextCursor =
     typeof body.nextCursor === 'string' && body.nextCursor.length > 0 ? body.nextCursor : null
 

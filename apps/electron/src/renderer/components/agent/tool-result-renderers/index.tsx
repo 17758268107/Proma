@@ -50,6 +50,7 @@ export function ToolResultRenderer({ toolName, input, result, isError, basePath 
     case 'TaskGet':
       return <TaskGetResultRenderer result={result} isError={isError} />
     case 'TaskList':
+    case 'TaskWrite':
       return <TaskListResultRenderer result={result} isError={isError} />
     default:
       return <DefaultResultRenderer result={result} isError={isError} />

@@ -10,7 +10,7 @@ import { existsSync, realpathSync, readFileSync, writeFileSync, mkdirSync, statS
 import { realpath, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
-import { IPC_CHANNELS, CHANNEL_IPC_CHANNELS, CHAT_IPC_CHANNELS, AGENT_IPC_CHANNELS, ENVIRONMENT_IPC_CHANNELS, INSTALLER_IPC_CHANNELS, PROXY_IPC_CHANNELS, GITHUB_RELEASE_IPC_CHANNELS, PROMA_CHANGELOG_IPC_CHANNELS, SYSTEM_PROMPT_IPC_CHANNELS, CHAT_TOOL_IPC_CHANNELS, FEISHU_IPC_CHANNELS, DINGTALK_IPC_CHANNELS, SLACK_IPC_CHANNELS, WECHAT_IPC_CHANNELS, AUTOMATION_IPC_CHANNELS, BOT_IPC_CHANNELS, PLANNING_IPC_CHANNELS, VAULT_IPC_CHANNELS, PLANNING_CONFLICT_ERROR, MAX_ATTACHMENT_SIZE, isPromaPermissionMode, normalizePathForCompare, removeMcpServerFromConfig, collectAutomationSessionIds, TERMINAL_IPC_CHANNELS, PROMA_SELF_OPERATE_IPC_CHANNELS, COMPUTER_USE_IPC_CHANNELS, HISTORY_CHAT_IPC_CHANNELS } from '@proma/shared'
+import { IPC_CHANNELS, CHANNEL_IPC_CHANNELS, PLAN_QUOTA_IPC_CHANNELS, CHAT_IPC_CHANNELS, AGENT_IPC_CHANNELS, ENVIRONMENT_IPC_CHANNELS, INSTALLER_IPC_CHANNELS, PROXY_IPC_CHANNELS, GITHUB_RELEASE_IPC_CHANNELS, PROMA_CHANGELOG_IPC_CHANNELS, SYSTEM_PROMPT_IPC_CHANNELS, CHAT_TOOL_IPC_CHANNELS, FEISHU_IPC_CHANNELS, DINGTALK_IPC_CHANNELS, SLACK_IPC_CHANNELS, WECHAT_IPC_CHANNELS, AUTOMATION_IPC_CHANNELS, BOT_IPC_CHANNELS, PLANNING_IPC_CHANNELS, VAULT_IPC_CHANNELS, PLANNING_CONFLICT_ERROR, MAX_ATTACHMENT_SIZE, isPromaPermissionMode, normalizePathForCompare, removeMcpServerFromConfig, collectAutomationSessionIds, TERMINAL_IPC_CHANNELS, PROMA_SELF_OPERATE_IPC_CHANNELS, COMPUTER_USE_IPC_CHANNELS, HISTORY_CHAT_IPC_CHANNELS } from '@proma/shared'
 import { USER_PROFILE_IPC_CHANNELS, SETTINGS_IPC_CHANNELS, SCRATCH_PAD_IPC_CHANNELS, QUICK_TASK_IPC_CHANNELS, VOICE_DICTATION_IPC_CHANNELS, APP_ICON_IPC_CHANNELS, DOCK_BADGE_IPC_CHANNELS, STORAGE_IPC_CHANNELS, WEB_SEARCH_IPC_CHANNELS, IMAGE_GEN_IPC_CHANNELS } from '../types'
 // 企业 Skills（本地共享目录形式的团队共享库）：单独成行导入，不改动上一行既有 import
 import { ENTERPRISE_SKILLS_IPC_CHANNELS } from '../types'
@@ -227,6 +227,11 @@ import {
   getChannelById,
   getChannelPlanQuota,
 } from './lib/channel-manager'
+import {
+  getPlanQuotaSnapshot,
+  refreshPlanQuotas,
+  notePlanQuotaChannelsChanged,
+} from './lib/plan-quota-store'
 import { loginCodexOAuth, cancelCodexOAuthLogin } from './lib/codex-oauth-service'
 import { loginGithubCopilotOAuth, cancelGithubCopilotOAuthLogin } from './lib/github-copilot-oauth-service'
 import { loginXaiOAuth, cancelXaiOAuthLogin } from './lib/xai-oauth-service'
@@ -531,6 +536,14 @@ import { presenceService } from './lib/feishu-presence'
 import { getDingTalkConfig, saveDingTalkConfig, getDecryptedClientSecret, getDingTalkMultiBotConfig, saveDingTalkBotConfig, removeDingTalkBot, getDecryptedBotClientSecret } from './lib/dingtalk-config'
 import { listShallowDirectory } from './lib/directory-listing'
 import { dingtalkBridgeManager } from './lib/dingtalk-bridge-manager'
+import { weComBridgeManager } from './lib/wecom/bridge-manager'
+import {
+  getWeComMultiBotConfig,
+  saveWeComBotConfig,
+  removeWeComBot,
+  getDecryptedBotSecret,
+} from './lib/wecom/config'
+import { WECOM_IPC_CHANNELS } from '../types/wecom'
 import { redactSensitiveLogValue } from './lib/bridge-log-redaction'
 import {
   getSlackSettingsConfig,
@@ -1497,6 +1510,14 @@ async function deleteAgentSessionCompletely(id: string): Promise<void> {
   releaseAttachedFileWatchers(attachedFiles)
 }
 
+/**
+ * 订阅额度全量快照（对齐官方 `PLAN_QUOTA_IPC_CHANNELS.CHANGED` 的 publish 语义）。
+ *
+ * 官方由独立 plan-quota-store 维护跨窗口共享快照、渠道增删改（`notePlanQuotaChannelsChanged`）、
+ * 用量刷新、初始化和手动 refresh 后 `publish()` 全量 `PlanQuotaSnapshot` 给所有窗口。
+ * 本地已移植同款 store（`./lib/plan-quota-store`）：渠道 create/update/delete 调用
+ * `notePlanQuotaChannelsChanged()`，store 内部负责去抖刷新与广播，无需在此手工发轻量信号。
+ */
 export function registerIpcHandlers(): void {
   // ===== 本地终端（仅主 renderer 可操作，不能指定可执行文件） =====
   const assertMainTerminalRenderer = (senderId: number): void => {
@@ -1864,7 +1885,10 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(
     CHANNEL_IPC_CHANNELS.CREATE,
     async (_, input: ChannelCreateInput): Promise<Channel> => {
-      return createChannel(input)
+      const channel = await createChannel(input)
+      // 渠道集合变了 → 额度来源集合也变了，通知 store 去抖全量刷新并广播 CHANGED。
+      notePlanQuotaChannelsChanged()
+      return channel
     }
   )
 
@@ -1872,7 +1896,9 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(
     CHANNEL_IPC_CHANNELS.UPDATE,
     async (_, id: string, input: ChannelUpdateInput): Promise<Channel> => {
-      return updateChannel(id, input)
+      const channel = await updateChannel(id, input)
+      notePlanQuotaChannelsChanged()
+      return channel
     }
   )
 
@@ -1880,7 +1906,8 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(
     CHANNEL_IPC_CHANNELS.DELETE,
     async (_, id: string): Promise<void> => {
-      return deleteChannel(id)
+      await deleteChannel(id)
+      notePlanQuotaChannelsChanged()
     }
   )
 
@@ -1916,11 +1943,30 @@ export function registerIpcHandlers(): void {
     }
   )
 
-  // 查询订阅 Plan 额度（用于 Agent Context 圆环 hover 信息）
+  // 查询订阅额度全量快照（对齐官方 plan-quota:get-snapshot）。由 plan-quota-store 维护
+  // 跨窗口共享快照并持久化，渲染端取当前快照即可；store 在初始化和渠道变更时后台刷新。
+  ipcMain.handle(
+    PLAN_QUOTA_IPC_CHANNELS.GET_SNAPSHOT,
+    async (): Promise<import('@proma/shared').PlanQuotaSnapshot> => {
+      return getPlanQuotaSnapshot()
+    }
+  )
+
+  // 单渠道额度直查（对齐官方 channel:get-plan-quota），供 hover 详情等按需查询用。
   ipcMain.handle(
     CHANNEL_IPC_CHANNELS.GET_PLAN_QUOTA,
     async (_, channelId: string): Promise<import('@proma/shared').ChannelPlanQuotaResult> => {
       return getChannelPlanQuota(channelId)
+    }
+  )
+
+  // 手动刷新订阅额度（对齐官方 plan-quota:refresh）：全量刷新快照后 publish(CHANGED)，
+  // 返回刷新后的全量快照给所有窗口（含 Bot 窗口）收敛到最新额度。
+  ipcMain.handle(
+    PLAN_QUOTA_IPC_CHANNELS.REFRESH,
+    async (): Promise<import('@proma/shared').PlanQuotaSnapshot> => {
+      await refreshPlanQuotas('manual')
+      return getPlanQuotaSnapshot()
     }
   )
 
@@ -3283,6 +3329,11 @@ export function registerIpcHandlers(): void {
       const removedDingTalkBindings = dingtalkBridgeManager.removeBindingsForDeletedWorkspace(id, affectedSessionIds)
       const removedWeChatBindings = wechatBridge.removeBindingsForDeletedWorkspace(id, affectedSessionIds)
       const removedFeishuBindings = feishuBridgeManager.removeBindingsForDeletedWorkspace(id, affectedSessionIds)
+      const removedWeComBindings = weComBridgeManager.removeBindingsForDeletedWorkspace(id, affectedSessionIds)
+
+      if (removedWeComBindings > 0) {
+        console.log(`[项目删除] 已移除 ${removedWeComBindings} 条企业微信聊天绑定`)
+      }
 
       if (removedDingTalkBindings > 0) {
         console.log(`[项目删除] 已移除 ${removedDingTalkBindings} 条钉钉聊天绑定`)
@@ -5735,6 +5786,82 @@ export function registerIpcHandlers(): void {
     DINGTALK_IPC_CHANNELS.GET_MULTI_STATUS,
     async () => {
       return dingtalkBridgeManager.getStates()
+    }
+  )
+
+  // ===== 企业微信集成 =====
+
+  // 获取多 Bot 配置
+  ipcMain.handle(
+    WECOM_IPC_CHANNELS.GET_MULTI_CONFIG,
+    async () => {
+      return getWeComMultiBotConfig()
+    }
+  )
+
+  // 保存单个 Bot 配置
+  ipcMain.handle(
+    WECOM_IPC_CHANNELS.SAVE_BOT_CONFIG,
+    async (_, input: import('../types/wecom').WeComBotConfigInput) => {
+      const saved = saveWeComBotConfig(input)
+      // 配置变更后自动重启或停止（不阻塞保存结果）
+      if (saved.enabled && saved.botId && saved.secret) {
+        weComBridgeManager.restartBot(saved.id).catch((err) => {
+          console.error(`[企微 IPC] Bot "${saved.name}" 重启失败:`, err)
+        })
+      } else {
+        weComBridgeManager.stopBot(saved.id)
+      }
+      return saved
+    }
+  )
+
+  // 删除 Bot
+  ipcMain.handle(
+    WECOM_IPC_CHANNELS.REMOVE_BOT,
+    async (_, botId: string) => {
+      weComBridgeManager.stopBot(botId)
+      return removeWeComBot(botId)
+    }
+  )
+
+  // 获取单个 Bot 解密后的 Secret
+  ipcMain.handle(
+    WECOM_IPC_CHANNELS.GET_BOT_DECRYPTED_SECRET,
+    async (_, botId: string) => {
+      return getDecryptedBotSecret(botId)
+    }
+  )
+
+  // 测试机器人凭据
+  ipcMain.handle(
+    WECOM_IPC_CHANNELS.TEST_CONNECTION,
+    async (_, botId: string, secret: string) => {
+      return weComBridgeManager.testConnection(botId, secret)
+    }
+  )
+
+  // 启动单个 Bot
+  ipcMain.handle(
+    WECOM_IPC_CHANNELS.START_BOT,
+    async (_, botId: string) => {
+      await weComBridgeManager.startBot(botId)
+    }
+  )
+
+  // 停止单个 Bot
+  ipcMain.handle(
+    WECOM_IPC_CHANNELS.STOP_BOT,
+    async (_, botId: string) => {
+      weComBridgeManager.stopBot(botId)
+    }
+  )
+
+  // 获取多 Bot 状态
+  ipcMain.handle(
+    WECOM_IPC_CHANNELS.GET_MULTI_STATUS,
+    async () => {
+      return weComBridgeManager.getStates()
     }
   )
 

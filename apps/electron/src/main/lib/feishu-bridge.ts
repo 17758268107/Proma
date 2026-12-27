@@ -86,7 +86,9 @@ import { renderCard as renderRunCard } from './feishu/card-renderer-v2'
 import { buildSessionMirrorGroupName, normalizeSessionMirrorUserOpenId } from './feishu/session-mirror'
 import { resolveGroupMessageAccess } from './feishu/group-message-policy'
 import { resolveBindingRoute } from './feishu/binding-route'
-import { getBot } from './bot-manager'
+import { getBot, getEngineBotId } from './bot-manager'
+import { getBotRuntime } from './bot/bot-runtime-assembly'
+import { LOCAL_BOT_OWNER } from './bot/bot-quota'
 import { ScopedQueue } from './feishu/scoped-queue'
 import { RunCoordinator } from './feishu/run-coordinator'
 import { extractFinalAssistantText, isPartialSDKMessage } from './bridge-agent-message-utils'
@@ -1711,6 +1713,11 @@ class FeishuBridge {
       startedAt: Date.now(),
     })
 
+    // 引擎 Bot（主窗 Bot 会话已全部切到三层引擎）：飞书入口同样整份投给引擎 Main 会话，
+    // 不再走旧 Agent 链路，也不开流式卡片——引擎回合是黑盒，完成后一次性回文本。
+    const engineBotId = binding.promaBotId ? getEngineBotId(binding.promaBotId) : undefined
+
+    if (!engineBotId) {
     // 初始化流式卡片：发送一张"思考中"骨架卡，后续 handleAgentPayload 持续 update
     const prefix = this.resolveContextPrefix(chatId)
     const headerTitle = prefix ? `${prefix.trim()} · Agent 处理中` : 'Agent 处理中'
@@ -1736,6 +1743,7 @@ class FeishuBridge {
       console.error('[飞书 Bridge] 流式卡片创建失败，降级为文本进度提示:', redactSensitiveLogValue(error))
       // 降级：保留原"处理中..."提示，最终走 sendAgentReply 兜底
       await this.sendMessage(chatId, `${prefix}Agent 处理中...`)
+    }
     }
 
     // 构建消息：附件引用 + 文本
@@ -1788,6 +1796,29 @@ class FeishuBridge {
       attachedFilesBlock: fileReferences.trim() || undefined,
       groupExtraBlock,
     })
+
+    if (engineBotId) {
+      // 引擎 Bot：整份交给引擎 Main 会话（分流 → 负责人 → 执行者），完成后回投文本。
+      this.sessionBuffers.delete(binding.sessionId)
+      try {
+        const { service } = getBotRuntime()
+        const result = await service.send(LOCAL_BOT_OWNER, engineBotId, agentMessage)
+        const reply = typeof result?.preview === 'string' ? result.preview : ''
+        const replyError = typeof result?.replyError === 'string' ? result.replyError : ''
+        const prefix = this.resolveContextPrefix(chatId)
+        const text = replyError
+          ? (prefix ? `${prefix}${replyError}` : replyError)
+          : (reply || '（Bot 没有输出文字，可能只改了文件）')
+        await this.sendMessage(chatId, text)
+      } catch (error) {
+        const prefix = this.resolveContextPrefix(chatId)
+        await this.sendMessage(
+          chatId,
+          `${prefix}Bot 处理失败：${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+      return
+    }
 
     // 群聊时注入绑定 chatId 的 Pi read-only tool，模型无法通过参数跨群读取历史。
     const piCustomTools = msgCtx.chatType === 'group'

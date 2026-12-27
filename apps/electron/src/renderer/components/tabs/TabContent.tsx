@@ -8,8 +8,10 @@
 import * as React from 'react'
 import { useAtomValue } from 'jotai'
 import { tabsAtom } from '@/atoms/tab-atoms'
+import { botsAtom } from '@/atoms/bot-atoms'
 import { ChatView } from '@/components/chat'
 import { AgentView } from '@/components/agent'
+import { BotConversation } from '@/components/bot/BotConversation'
 import { PreviewTabContent } from '@/components/diff/PreviewTabContent'
 import { TabErrorBoundary } from './TabErrorBoundary'
 
@@ -19,7 +21,18 @@ export interface TabContentProps {
 
 export function TabContent({ tabId }: TabContentProps): React.ReactElement {
   const tabs = useAtomValue(tabsAtom)
+  const bots = useAtomValue(botsAtom)
   const tab = tabs.find((t) => t.id === tabId)
+
+  // Bot 标签（sessionId = 引擎 Bot ID）：对话走三层引擎，渲染 BotConversation。
+  const bot = bots.find((entry) => entry.id === tab?.sessionId)
+  if (tab && bot) {
+    return (
+      <TabErrorBoundary key={tab.sessionId} sessionId={tab.sessionId}>
+        <BotConversation botId={bot.id} />
+      </TabErrorBoundary>
+    )
+  }
 
   // [FLASH-DEBUG] 监控 tab 查找失败（说明 tabId 指向了不存在的标签）
   React.useEffect(() => {

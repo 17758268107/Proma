@@ -350,7 +350,7 @@ function ToolUseBlock({ block, allMessages, animate = false, index = 0, dimmed =
     return parseTaskGetResult(resultText)
   }, [block.name, resultText, isError])
   const taskListSummary = React.useMemo(() => {
-    if (block.name !== 'TaskList' || !resultText || isError) return null
+    if ((block.name !== 'TaskList' && block.name !== 'TaskWrite') || !resultText || isError) return null
     return parseTaskListResult(resultText)
   }, [block.name, resultText, isError])
   const isAgentTool = block.name === 'Agent' || block.name === 'Task'

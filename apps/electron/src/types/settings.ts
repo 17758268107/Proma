@@ -667,6 +667,14 @@ export interface AppSettings {
     /** mtime 窗口遍历墙上时间上限（毫秒），默认 4000。 */
     mtimeScanTimeoutMs?: number
   }
+
+  // ── Stage D：Bot / Super-Agent 引擎（强行移植，默认全关）──
+  /** Bot 引擎总开关；关闭时不注册 Bot IPC、不显示 Bot 入口 */
+  botEnabled?: boolean
+  /** 允许 Bot 引擎使用 Computer Use（官方 0.25.52 顶层同名设置） */
+  botComputerUseEnabled?: boolean
+  /** 允许 Bot 选择自定义（本地 BYOK）模型（官方 0.25.52 顶层同名设置） */
+  botCustomModelEnabled?: boolean
 }
 
 /** 主窗口大小、位置和最大化状态 */

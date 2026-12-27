@@ -1,14 +1,15 @@
 /**
- * Proma Bot 管理器
+ * Proma Bot 管理器（引擎目录为唯一事实源）
  *
- * 负责 Bot 档案（名称/头像/记忆）的持久化，并维护每个 Bot 的主会话与专属工作区。
- * - 索引文件：~/.proma/bots.json
- * - Bot 主会话是普通 Agent 会话（meta.sourceBotId 标记），对话、工具、压缩、子会话
- *   委派全部复用既有 Agent 运行链路。
- * - Bot 专属工作区不出现在普通项目列表，只作为 Bot 主会话与子任务的 cwd。
+ * 三层引擎接主窗后，Bot 档案统一落在引擎 catalog（`~/.proma/bots/<owner>/catalog.json`，
+ * `bot/bot-store.ts`），本文件只做「引擎目录 ↔ 旧 bots.json」的桥：
+ * - 旧 bots.json 降级为映射表：legacy uuid → engineBotId，外加头像/会话等旧元数据；
+ * - listBots/getBot/createBot/updateBot/deleteBot 一律先走引擎目录；
+ * - 旧 Bot 首次被列出时按原名/记忆导入引擎（生成 engineBotId 并写回映射），
+ *   旧 Agent 会话历史由 BotConversation 以只读区回显，不丢数据；
+ * - 新建 Bot 不再创建 Agent 会话与专属工作区（对话全部走引擎 Main 会话）。
  */
 
-import { randomUUID } from 'node:crypto'
 import { BrowserWindow } from 'electron'
 import { readJsonFileSafe, writeJsonFileAtomic } from './safe-file'
 import { getBotsPath } from './config-paths'
@@ -18,46 +19,36 @@ import {
   type CreateBotInput,
   type UpdateBotInput,
 } from '@proma/shared'
-import {
-  normalizeBotAvatar,
-  normalizeBotDesktopOperation,
-  normalizeBotMemory,
-  normalizeBotName,
-} from './bot-normalize'
-import {
-  createAgentWorkspace,
-  listAgentWorkspaces,
-  updateAgentWorkspace,
-} from './agent-workspace-manager'
-import {
-  createAgentSession,
-  deleteAgentSession,
-  getAgentSessionMeta,
-  updateAgentSessionMeta,
-} from './agent-session-manager'
+import { botStore, type BotCreateInput } from './bot/bot-store'
+import { LOCAL_BOT_OWNER } from './bot/bot-quota'
+import { updateAgentSessionMeta } from './agent-session-manager'
+import type { PromaBot } from '../../types/bot/proma-bot'
 
-/** Bot 专属工作区名称 */
-const BOT_WORKSPACE_NAME = 'Proma Bot'
-
-/** 索引文件格式 */
+/** 索引文件格式（旧记录 + engineBotId 映射字段）。 */
 interface BotsIndex {
   version: number
-  bots: BotRecord[]
+  bots: LegacyBotEntry[]
 }
 
-const INDEX_VERSION = 1
+/** 旧 bots.json 记录（比共享 BotRecord 多一个 engineBotId 映射字段）。 */
+interface LegacyBotEntry extends BotRecord {
+  engineBotId?: string
+}
 
-export { normalizeBotAvatar, normalizeBotDesktopOperation, normalizeBotMemory, normalizeBotName } from './bot-normalize'
+const INDEX_VERSION = 2
+const DEFAULT_BOT_AVATAR = '🤖'
 
 function readIndex(): BotsIndex {
   const data = readJsonFileSafe<BotsIndex>(getBotsPath())
   if (!data || !Array.isArray(data.bots)) {
     return { version: INDEX_VERSION, bots: [] }
   }
-  const bots = data.bots.filter((bot): bot is BotRecord =>
-    !!bot && typeof bot.id === 'string' && typeof bot.sessionId === 'string' && typeof bot.workspaceId === 'string',
-  )
-  return { version: INDEX_VERSION, bots }
+  return {
+    version: INDEX_VERSION,
+    bots: data.bots.filter((bot): bot is LegacyBotEntry =>
+      !!bot && typeof bot.id === 'string' && typeof bot.name === 'string',
+    ),
+  }
 }
 
 function writeIndex(index: BotsIndex): void {
@@ -73,176 +64,213 @@ export function broadcastBotsChanged(): void {
   }
 }
 
-/** 列出全部 Bot。 */
+/** 引擎目录当前全部 Bot（含软删除标记，由调用方过滤）。 */
+function engineBots(): PromaBot[] {
+  try {
+    return botStore.list(LOCAL_BOT_OWNER)
+  } catch (error) {
+    console.warn('[Proma Bot] 读取引擎目录失败:', error)
+    return []
+  }
+}
+
+function engineBotById(botId: string): PromaBot | undefined {
+  return engineBots().find((bot) => bot.id === botId && !bot.pendingRemoval)
+}
+
+/** 旧 uuid → 引擎 id；引擎目录里本来就有的 id 原样返回。 */
+export function getEngineBotId(id: string): string | undefined {
+  const direct = engineBotById(id)
+  if (direct) return String(direct.id)
+  const entry = readIndex().bots.find((bot) => bot.engineBotId === id)
+  return entry?.engineBotId
+}
+
+/** 旧记录按引擎 id 索引（一个引擎 Bot 至多对应一条旧记录）。 */
+function legacyByEngineId(engineBotId: string): LegacyBotEntry | undefined {
+  return readIndex().bots.find((bot) => bot.engineBotId === engineBotId)
+}
+
+function toRecord(engineBot: PromaBot, legacy: LegacyBotEntry | undefined): BotRecord {
+  const engineCreatedAt = Date.parse(String(engineBot.createdAt ?? ''))
+  const createdAt = legacy?.createdAt ?? (Number.isFinite(engineCreatedAt) ? engineCreatedAt : Date.now())
+  return {
+    id: String(engineBot.id),
+    name: String(engineBot.name ?? 'Bot'),
+    avatar: legacy?.avatar || DEFAULT_BOT_AVATAR,
+    memory: typeof engineBot.instructions === 'string' ? engineBot.instructions : '',
+    sessionId: legacy?.sessionId ?? '',
+    workspaceId: legacy?.workspaceId ?? '',
+    createdAt,
+    updatedAt: legacy?.updatedAt ?? createdAt,
+    ...(legacy?.lastViewedAt !== undefined ? { lastViewedAt: legacy.lastViewedAt } : {}),
+    desktopOperationEnabled: legacy?.desktopOperationEnabled ?? false,
+  }
+}
+
+/** 把尚未导入引擎的旧 Bot 一次性导入（生成 engineBotId 并写回映射）。 */
+function importLegacyBots(): void {
+  const index = readIndex()
+  const engineIds = new Set(engineBots().map((bot) => String(bot.id)))
+  let changed = false
+  for (const entry of index.bots) {
+    if (!entry.engineBotId || engineIds.has(entry.engineBotId)) continue
+    try {
+      const input: BotCreateInput = {
+        name: entry.name,
+        ...(entry.memory.trim() ? { instructions: entry.memory } : {}),
+      }
+      const created = botStore.create(LOCAL_BOT_OWNER, input)
+      entry.engineBotId = created.id
+      changed = true
+    } catch (error) {
+      console.warn(`[Proma Bot] 旧 Bot「${entry.name}」导入引擎失败:`, error)
+    }
+  }
+  if (changed) writeIndex(index)
+}
+
+/** 列出全部 Bot（引擎目录为准；旧记录只补头像/会话等元数据）。 */
 export function listBots(): BotRecord[] {
-  return readIndex().bots
+  importLegacyBots()
+  const legacy = readIndex()
+  const legacyByUuid = new Map(legacy.bots.map((bot) => [bot.id, bot]))
+  const legacyByEngine = new Map(
+    legacy.bots.filter((bot) => bot.engineBotId).map((bot) => [bot.engineBotId as string, bot]),
+  )
+  const live = engineBots().filter((bot) => !bot.pendingRemoval)
+  return live
+    .map((engineBot) => {
+      const id = String(engineBot.id)
+      return toRecord(engineBot, legacyByEngine.get(id) ?? legacyByUuid.get(id))
+    })
+    .sort((a, b) => b.createdAt - a.createdAt)
 }
 
-/** 按 ID 获取 Bot。 */
+/** 按 ID 获取 Bot（引擎 id 或旧 uuid 均可）。 */
 export function getBot(id: string): BotRecord | undefined {
-  return readIndex().bots.find((bot) => bot.id === id)
+  const engineId = getEngineBotId(id)
+  if (!engineId) {
+    const legacy = readIndex().bots.find((bot) => bot.id === id)
+    if (!legacy) return undefined
+    return { ...legacy, sessionId: legacy.sessionId || '', workspaceId: legacy.workspaceId || '' }
+  }
+  const engine = engineBotById(engineId)
+  return engine ? toRecord(engine, legacyByEngineId(engineId)) : undefined
 }
 
-/** 按主会话 ID 获取 Bot（用于系统提示词注入）。 */
+/** 按主会话 ID 获取 Bot（旧 Agent 会话映射；引擎 Bot 不再有会话 ID）。 */
 export function getBotBySessionId(sessionId: string): BotRecord | undefined {
-  return readIndex().bots.find((bot) => bot.sessionId === sessionId)
+  const entry = readIndex().bots.find((bot) => bot.sessionId === sessionId)
+  if (!entry?.engineBotId) return undefined
+  return getBot(entry.engineBotId)
 }
 
-/** 该会话是否是某个 Bot 的主会话。 */
+/** 该会话是否是某个 Bot 的旧主会话。 */
 export function isBotSession(sessionId: string): boolean {
   return readIndex().bots.some((bot) => bot.sessionId === sessionId)
 }
 
-/** 找到或创建 Bot 专属工作区（名称固定，供全部 Bot 共用）。 */
-async function ensureBotWorkspace(): Promise<{ id: string; name: string }> {
-  const findBotWorkspace = (): ReturnType<typeof listAgentWorkspaces>[number] | undefined =>
-    listAgentWorkspaces().find((workspace) => workspace.botWorkspace === true || workspace.name === BOT_WORKSPACE_NAME)
-  const existing = findBotWorkspace()
-  if (existing) {
-    if (existing.botWorkspace !== true) {
-      // 兼容早期未打标的 Bot 工作区：补上标记，避免它出现在普通项目列表。
-      try {
-        await updateAgentWorkspace(existing.id, { botWorkspace: true })
-      } catch (error) {
-        console.warn('[Proma Bot] 标记 Bot 工作区失败:', error)
-      }
-    }
-    return existing
-  }
-  try {
-    return await createAgentWorkspace({ name: BOT_WORKSPACE_NAME, botWorkspace: true })
-  } catch (error) {
-    // 并发创建时可能已被另一个调用创建；重新读取一次再决定是否抛出。
-    const fallback = findBotWorkspace()
-    if (fallback) return fallback
-    throw error
-  }
+/** 旧 Bot 的桌面操作开关（按旧会话解析；引擎 Bot 一律走全局设置）。 */
+export function resolveBotDesktopOperationEnabled(sessionId: string): boolean | undefined {
+  const entry = readIndex().bots.find((bot) => bot.sessionId === sessionId)
+  return entry?.desktopOperationEnabled ?? undefined
 }
 
 /**
- * 创建 Bot：准备专属工作区与主会话，并写入 bots.json。
- * 主会话通过 sourceBotId 标记，侧栏归入 Bot 区、不进入普通项目列表。
+ * 创建 Bot：只写引擎档案；对话由引擎 Main 会话承担，不再建 Agent 会话/工作区。
  */
 export async function createBot(input: CreateBotInput = {}): Promise<BotRecord> {
-  const now = Date.now()
-  const id = randomUUID()
-  const name = normalizeBotName(input.name)
-  const workspace = await ensureBotWorkspace()
-  const session = createAgentSession(
+  const name = input.name?.trim() || '新 Bot'
+  const created = botStore.create(LOCAL_BOT_OWNER, {
     name,
-    input.channelId,
-    workspace.id,
-    input.modelId,
-  )
-  updateAgentSessionMeta(session.id, { sourceBotId: id })
-
-  const bot: BotRecord = {
-    id,
-    name,
-    avatar: normalizeBotAvatar(input.avatar),
-    memory: normalizeBotMemory(input.memory),
-    sessionId: session.id,
-    workspaceId: workspace.id,
-    createdAt: now,
-    updatedAt: now,
-    lastViewedAt: now,
-    desktopOperationEnabled: normalizeBotDesktopOperation(input.desktopOperationEnabled),
+    ...(input.memory?.trim() ? { instructions: input.memory } : {}),
+  })
+  const record: BotRecord = {
+    id: created.id,
+    name: created.name,
+    avatar: input.avatar?.trim() || DEFAULT_BOT_AVATAR,
+    memory: input.memory?.trim() || '',
+    sessionId: '',
+    workspaceId: '',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    desktopOperationEnabled: false,
   }
-
-  const index = readIndex()
-  index.bots.push(bot)
-  writeIndex(index)
-  console.log(`[Proma Bot] 已创建 Bot: ${bot.name} (${bot.id}), 会话 ${bot.sessionId}`)
-  return bot
+  console.log(`[Proma Bot] 已创建 Bot: ${record.name} (${record.id})`)
+  return record
 }
 
 /** 更新 Bot 档案（名称/头像/记忆）。 */
 export function updateBot(input: UpdateBotInput): BotRecord | undefined {
-  const index = readIndex()
-  const bot = index.bots.find((item) => item.id === input.id)
-  if (!bot) return undefined
-
-  if (input.name !== undefined) {
-    bot.name = normalizeBotName(input.name)
-    // 主会话标题跟随 Bot 名称，保证会话列表与 Bot 区名称一致。
-    try {
-      updateAgentSessionMeta(bot.sessionId, { title: bot.name })
-    } catch (error) {
-      console.warn(`[Proma Bot] 更新主会话标题失败 (${bot.id}):`, error)
+  const engineId = getEngineBotId(input.id)
+  if (!engineId) return undefined
+  try {
+    if (input.name !== undefined) {
+      botStore.updateIdentity(LOCAL_BOT_OWNER, engineId, { name: input.name })
     }
+    if (input.memory !== undefined) {
+      botStore.updateProfile(LOCAL_BOT_OWNER, engineId, { description: '', instructions: input.memory })
+    }
+    const index = readIndex()
+    const entry = index.bots.find((bot) => bot.engineBotId === engineId || bot.id === engineId)
+    if (entry) {
+      if (input.name !== undefined) entry.name = input.name
+      if (input.avatar !== undefined) entry.avatar = input.avatar
+      if (input.memory !== undefined) entry.memory = input.memory
+      if (input.desktopOperationEnabled !== undefined) entry.desktopOperationEnabled = input.desktopOperationEnabled
+      entry.updatedAt = Date.now()
+      // 主会话标题跟随 Bot 名称（旧会话仍在时保持一致）。
+      if (entry.sessionId) {
+        try {
+          updateAgentSessionMeta(entry.sessionId, { title: entry.name })
+        } catch {
+          /* 旧会话已不存在时忽略 */
+        }
+      }
+      writeIndex(index)
+    }
+    broadcastBotsChanged()
+    return getBot(engineId)
+  } catch (error) {
+    console.warn(`[Proma Bot] 更新 Bot 失败 (${input.id}):`, error)
+    return undefined
   }
-  if (input.avatar !== undefined) bot.avatar = normalizeBotAvatar(input.avatar)
-  if (input.memory !== undefined) bot.memory = normalizeBotMemory(input.memory)
-  if (input.desktopOperationEnabled !== undefined) {
-    bot.desktopOperationEnabled = normalizeBotDesktopOperation(input.desktopOperationEnabled)
-  }
-  bot.updatedAt = Date.now()
-  writeIndex(index)
-  return bot
 }
 
 /** 标记 Bot 已查看，清除未读角标。 */
 export function markBotViewed(id: string): BotRecord | undefined {
   const index = readIndex()
-  const bot = index.bots.find((item) => item.id === id)
-  if (!bot) return undefined
-  bot.lastViewedAt = Date.now()
-  writeIndex(index)
-  return bot
+  const engineId = getEngineBotId(id)
+  const entry = index.bots.find((bot) => bot.id === id || bot.engineBotId === engineId)
+  if (entry) {
+    entry.lastViewedAt = Date.now()
+    writeIndex(index)
+  }
+  return entry ? getBot(entry.engineBotId ?? entry.id) : undefined
 }
 
-/** 删除 Bot 及其主会话（不删除 Bot 工作区，避免误删用户放进去的资料）。 */
+/** 删除 Bot：引擎档案 + 旧映射记录一起清掉。 */
 export function deleteBot(id: string): boolean {
-  const index = readIndex()
-  const bot = index.bots.find((item) => item.id === id)
-  if (!bot) return false
-
-  try {
-    if (getAgentSessionMeta(bot.sessionId)) {
-      deleteAgentSession(bot.sessionId)
-    }
-  } catch (error) {
-    console.warn(`[Proma Bot] 删除主会话失败 (${bot.sessionId}):`, error)
+  const engineId = getEngineBotId(id)
+  if (!engineId) {
+    const index = readIndex()
+    const remaining = index.bots.filter((bot) => bot.id !== id)
+    if (remaining.length === index.bots.length) return false
+    writeIndex(index)
+    broadcastBotsChanged()
+    return true
   }
-
-  index.bots = index.bots.filter((item) => item.id !== id)
+  try {
+    void botStore.remove(LOCAL_BOT_OWNER, engineId)
+  } catch (error) {
+    console.warn(`[Proma Bot] 引擎删除 Bot 失败 (${engineId}):`, error)
+  }
+  const index = readIndex()
+  const remaining = index.bots.filter((bot) => bot.engineBotId !== engineId && bot.id !== id)
   writeIndex(index)
-  console.log(`[Proma Bot] 已删除 Bot: ${bot.name} (${bot.id})`)
+  broadcastBotsChanged()
   return true
 }
 
-/**
- * 解析当前会话的 Bot 桌面操作开关状态。
- *
- * - Bot 主会话：返回该 Bot 的 desktopOperationEnabled
- * - Bot 委派子会话（parentSessionId 指向 Bot 主会话）：继承 Bot 的开关
- * - 非 Bot 会话：返回 undefined，由调用方回落到全局 Computer Use 设置
- */
-export function resolveBotDesktopOperationEnabled(sessionId: string): boolean | undefined {
-  // 直接是 Bot 主会话
-  const directBot = getBotBySessionId(sessionId)
-  if (directBot) return directBot.desktopOperationEnabled
-
-  // 委派子会话：parentSessionId 指向 Bot 主会话
-  try {
-    const meta = getAgentSessionMeta(sessionId)
-    const parentId = meta?.parentSessionId
-    if (!parentId) return undefined
-    const parentBot = getBotBySessionId(parentId)
-    return parentBot?.desktopOperationEnabled
-  } catch {
-    return undefined
-  }
-}
-
-/**
- * 确保 Bot 专属工作区处于可用状态：名称被手动改过时同步回固定名称，
- * 并在工作区列表里保留（由侧栏按 Bot 记录过滤隐藏）。
- */
-export function ensureBotWorkspaceName(workspaceId: string): void {
-  const workspace = listAgentWorkspaces().find((item) => item.id === workspaceId)
-  if (!workspace || workspace.name === BOT_WORKSPACE_NAME) return
-  void updateAgentWorkspace(workspaceId, { name: BOT_WORKSPACE_NAME }).catch((error) => {
-    console.warn(`[Proma Bot] 同步工作区名称失败 (${workspaceId}):`, error)
-  })
-}
+export { normalizeBotAvatar, normalizeBotDesktopOperation, normalizeBotMemory, normalizeBotName } from './bot-normalize'

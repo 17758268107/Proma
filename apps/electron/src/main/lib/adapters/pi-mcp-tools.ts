@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { inspectMcpTools, mcpToolName } from '../mcp-tool-validation'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
 import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -106,15 +107,8 @@ function configHash(config: unknown): string {
   return createHash('sha256').update(stableStringify(config)).digest('hex').slice(0, 16)
 }
 
-function normalizeToolSegment(segment: string): string {
-  const normalized = segment.replace(/[^A-Za-z0-9_]/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '')
-  if (!normalized) return 'unnamed'
-  return /^[A-Za-z_]/.test(normalized) ? normalized : `_${normalized}`
-}
-
-function mcpToolName(serverName: string, toolName: string): string {
-  return `mcp__${normalizeToolSegment(serverName)}__${normalizeToolSegment(toolName)}`
-}
+// normalizeToolSegment / mcpToolName 上移到 ../mcp-tool-validation（含 64 字符 hash 截断），
+// 与工具体检共用同一份名称规范化，避免 dedup 名与定义名不一致。
 
 function getHeaders(config: PiMcpServerConfig): Record<string, string> | undefined {
   if (!config.headers || typeof config.headers !== 'object') return undefined
@@ -342,8 +336,11 @@ class PiMcpClientManager {
       if (!connection.toolsPromise) {
         connection.toolsPromise = connection.client.listTools(undefined, { timeout: DEFAULT_MCP_REQUEST_TIMEOUT_MS })
           .then((result) => {
-            connection.tools = result.tools
-            return result.tools
+            // 0.25.62 差集：规范化名称、修复入参 schema、跳过无效工具（原 ValidatingMcpClient 的等价逻辑）。
+            const { tools, diagnostics } = inspectMcpTools(serverName, result.tools)
+            if (diagnostics) console.warn(`[Pi MCP] 工具校验：修正 ${diagnostics.repaired}，跳过 ${diagnostics.skipped}`)
+            connection.tools = tools
+            return tools
           })
           .catch((error) => {
             connection.toolsPromise = undefined
@@ -533,6 +530,8 @@ function createPiMcpToolDefinition(binding: McpToolBinding): ToolDefinition {
   return {
     name: toolName,
     label: toolName,
+    // 0.25.62：按 MCP 服务器分组，供 MCP 工具按需搜索按服务名做种子/提示。
+    namespace: { name: binding.serverName },
     description,
     promptSnippet: `${toolName}: ${description}`,
     parameters: toTypeBoxSchema(binding.tool.inputSchema),

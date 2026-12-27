@@ -39,6 +39,7 @@ import type {
   SDKMessage,
 } from '@proma/shared'
 import { PiAgentAdapter } from './adapters/pi-agent-adapter'
+import { notePlanQuotaUsage } from './plan-quota-store'
 import { PiUtilityAdapter } from './adapters/pi-utility-adapter'
 import { AgentEventBus } from './agent-event-bus'
 import { AgentOrchestrator } from './agent-orchestrator'
@@ -237,6 +238,10 @@ eventBus.use((sessionId, payload, next) => {
   }
   if (payload.kind === 'sdk_message' && payload.message.type === 'system' && payload.message.subtype === 'task_notification') {
     agentQueueCoordinator.onBackgroundTaskComplete(sessionId)
+  }
+  // 一次 Agent 运行完成 → 触发额度快照去抖刷新（对齐官方在最终助手回复后 notePlanQuotaUsage）。
+  if (payload.kind === 'proma_event' && payload.event.type === 'run_completed') {
+    notePlanQuotaUsage()
   }
   next()
 })

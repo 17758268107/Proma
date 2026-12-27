@@ -14,7 +14,6 @@ import { botsAtom, botsLoadedAtom, botProfileDialogBotIdAtom } from '@/atoms/bot
 import { agentSessionsAtom, agentWorkspacesAtom } from '@/atoms/agent-atoms'
 import { BotProfileDialog } from './BotProfileDialog'
 import { BotAvatarMenu } from './BotAvatarMenu'
-import { isBotSessionUnread } from '@/lib/bot-ui'
 import type { BotRecord } from '@proma/shared'
 
 interface BotSidebarSectionProps {
@@ -71,7 +70,7 @@ export function BotSidebarSection({ collapsed, onOpenBot }: BotSidebarSectionPro
   }, [creating, onOpenBot, setAgentSessions, setBots, setWorkspaces])
 
   const unreadFor = React.useCallback(
-    (bot: BotRecord): boolean => isBotSessionUnread(bot, agentSessions.find((session) => session.id === bot.sessionId)),
+    (bot: BotRecord): boolean => !bot.lastViewedAt,
     [agentSessions],
   )
 

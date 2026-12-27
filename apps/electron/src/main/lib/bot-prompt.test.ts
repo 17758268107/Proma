@@ -1,29 +1,21 @@
 import { describe, expect, test } from 'bun:test'
-import { buildBotSystemPrompt } from './bot-prompt'
+import { buildBotSelfIntroduction } from './bot-prompt'
 
-describe('Proma Bot 系统提示词', () => {
-  test('Given Bot 名称与档案 When 构建提示词 Then 包含身份、任务分流、验收与档案内容', () => {
-    const prompt = buildBotSystemPrompt({
-      name: '研究员',
-      memory: '偏好：先给结论，再给证据。',
-      botId: 'bot-1',
-    })
-    expect(prompt).toContain('Proma Bot 模式')
-    expect(prompt).toContain('「研究员」')
-    expect(prompt).toContain('任务分流')
-    expect(prompt).toContain('验收与交付')
-    expect(prompt).toContain('组织者（Organizer）')
-    expect(prompt).toContain('偏好：先给结论，再给证据。')
-    expect(prompt).toContain('bot-1')
+describe('Proma Bot 自我介绍', () => {
+  test('Given Bot 名称、头像与职责 When 构建自我介绍 Then 包含问好、职责与进入对话入口', () => {
+    const intro = buildBotSelfIntroduction({ name: '研究员', avatar: '🔬', duty: '调研与整理' })
+    expect(intro).toContain('你好！我是「研究员」🔬')
+    expect(intro).toContain('我的职责是：调研与整理。')
+    expect(intro).toContain('在左侧 Bot 区点击「研究员」🔬')
   })
 
-  test('Given 空档案 When 构建提示词 Then 不拼接空的档案段', () => {
-    const prompt = buildBotSystemPrompt({ name: 'Proma Bot', memory: '   ', botId: 'bot-2' })
-    expect(prompt).not.toContain('### Bot 档案与记忆')
+  test('Given 空职责 When 构建自我介绍 Then 不拼接职责行', () => {
+    const intro = buildBotSelfIntroduction({ name: 'Proma Bot', avatar: '🤖' })
+    expect(intro).not.toContain('我的职责是')
   })
 
-  test('Given 空名称 When 构建提示词 Then 回落默认名称', () => {
-    const prompt = buildBotSystemPrompt({ name: '  ', memory: '', botId: 'bot-3' })
-    expect(prompt).toContain('「Proma Bot」')
+  test('Given 空名称 When 构建自我介绍 Then 回落默认名称', () => {
+    const intro = buildBotSelfIntroduction({ name: '  ', avatar: '🤖' })
+    expect(intro).toContain('「Proma Bot」')
   })
 })

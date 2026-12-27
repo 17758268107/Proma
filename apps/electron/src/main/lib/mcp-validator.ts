@@ -19,6 +19,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { normalizeMcpTransportType } from '@proma/shared'
 import type { McpServerEntry } from '@proma/shared'
 import { getMcpApiKeyEnvironment, getMcpOAuthHeaders } from './mcp-oauth-service'
+import { describeMcpDiagnostics, inspectMcpTools, type McpToolDiagnostics } from './mcp-tool-validation'
 
 /**
  * MCP 验证结果
@@ -32,6 +33,8 @@ export interface McpValidationResult {
   message?: string
   /** 失败原因（如果 valid 为 false） */
   reason?: string
+  /** 工具结构校验诊断（修正/跳过计数）；无异常时缺省。 */
+  diagnostics?: McpToolDiagnostics
 }
 
 /**
@@ -97,7 +100,13 @@ export async function validateMcpServer(
 
     await client.connect(transport, { timeout: timeoutMs })
     const result = await client.listTools(undefined, { timeout: timeoutMs })
-    return { name, valid: true, message: `MCP 握手成功，发现 ${result.tools.length} 个工具` }
+    // 0.25.62 差集：握手成功后体检工具（规范化名称、修复入参 schema、跳过无效项）。
+    const { tools, diagnostics } = inspectMcpTools(name, result.tools)
+    if (!diagnostics) return { name, valid: true, message: `MCP 握手成功，发现 ${tools.length} 个工具` }
+    if (!tools.length) {
+      return { name, valid: false, diagnostics, reason: `已连接，但没有可用工具。请更新 MCP 服务或修正工具定义后重新测试。${describeMcpDiagnostics(diagnostics)}` }
+    }
+    return { name, valid: true, diagnostics, message: `共 ${result.tools.length} 个工具，${tools.length} 个可用${describeMcpDiagnostics(diagnostics)}` }
   } catch (error) {
     return { name, valid: false, reason: error instanceof Error ? error.message : 'MCP 握手或工具发现失败' }
   } finally {

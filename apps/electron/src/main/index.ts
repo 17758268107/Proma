@@ -88,6 +88,10 @@ for (const key of Object.keys(process.env)) {
 
 import { createApplicationMenu } from './menu'
 import { registerIpcHandlers } from './ipc'
+import { initPlanQuotaStore, disposePlanQuotaStore } from './lib/plan-quota-store'
+import { getBotRuntime, stopBotRuntime } from './lib/bot/bot-runtime-assembly'
+import { registerBotIpc } from './lib/bot/bot-ipc'
+import { getBotWindow } from './lib/bot/bot-chat-window'
 import { createTray, destroyTray, getTray } from './tray'
 import { initializeRuntime } from './lib/runtime-init'
 import { seedDefaultSkills } from './lib/config-paths'
@@ -134,6 +138,8 @@ import { slackBridgeManager } from './lib/slack-bridge-manager'
 import { getSlackConfig } from './lib/slack-config'
 import { wechatBridge } from './lib/wechat-bridge'
 import { getWeChatConfig } from './lib/wechat-config'
+import { weComBridgeManager } from './lib/wecom/bridge-manager'
+import { getWeComMultiBotConfig } from './lib/wecom/config'
 import { createQuickTaskWindow, toggleQuickTaskWindow, destroyQuickTaskWindow } from './lib/quick-task-window'
 import {
   createVoiceDictationWindow,
@@ -218,6 +224,44 @@ registerBridge({
   start: () => wechatBridge.start(),
   stop: () => wechatBridge.stop(),
 })
+
+registerBridge({
+  name: '企业微信 BridgeManager',
+  shouldAutoStart: () => {
+    const config = getWeComMultiBotConfig()
+    return config.bots.some((b) => b.enabled && b.botId && b.secret)
+  },
+  needsRecovery: () => {
+    const config = getWeComMultiBotConfig()
+    const states = weComBridgeManager.getStates()
+    return config.bots.some((bot) => (
+      bot.enabled &&
+      !!bot.botId &&
+      !!bot.secret &&
+      states.bots[bot.id]?.status === 'error'
+    ))
+  },
+  start: () => weComBridgeManager.startAll(),
+  stop: () => weComBridgeManager.stopAll(),
+  recover: () => recoverEnabledWeComBots(),
+})
+
+async function recoverEnabledWeComBots(): Promise<void> {
+  const config = getWeComMultiBotConfig()
+  let failedCount = 0
+  for (const bot of config.bots) {
+    if (!bot.enabled || !bot.botId || !bot.secret) continue
+    try {
+      await weComBridgeManager.restartBot(bot.id)
+    } catch (error) {
+      failedCount++
+      console.error(`[企微 BridgeManager] Bot "${bot.name}" 自愈恢复失败:`, redactSensitiveLogValue(error))
+    }
+  }
+  if (failedCount > 0) {
+    throw new Error(`${failedCount} 个企业微信 Bot 自愈恢复失败`)
+  }
+}
 
 async function recoverEnabledFeishuBots(): Promise<void> {
   const config = getFeishuMultiBotConfig()
@@ -761,6 +805,17 @@ async function bootstrap(): Promise<void> {
   // Register IPC handlers
   registerIpcHandlers()
 
+  // 订阅额度快照 store（对齐官方）：载入本地缓存 → 立即 publish → 后台初始刷新。
+  // 只读渠道额度接口，失败仅降级额度展示，不影响主窗口与其它 IPC。
+  safeRun('initPlanQuotaStore', () => initPlanQuotaStore())
+
+  // Bot 引擎（Stage D 强行移植 D8a）：装配 main 进程单例 + 注册 proma-bot:* IPC。
+  // 装配失败只降级 Bot 功能，不影响主窗口与既有 IPC。
+  safeRun('registerBotIpc', () => {
+    getBotRuntime()
+    registerBotIpc()
+  })
+
   // 收敛上次退出时遗留的运行中会话（主会话 + 委派子会话；内存态丢失，无法续跑）
   safeRun('markInterruptedAgentRunsOnStartup', markInterruptedAgentRunsOnStartup)
 
@@ -839,6 +894,16 @@ async function bootstrap(): Promise<void> {
 
   app.on('activate', () => {
     if (shouldSuppressVoiceDictationActivate()) {
+      return
+    }
+
+    // 0.25.52：点击 Dock 图标优先恢复最后活跃的 Agent 或 Bot 窗口。
+    // Bot 窗口存在（可能因关闭被隐藏而非销毁）时优先唤回它，否则回落到主窗口。
+    const botWin = getBotWindow()
+    if (botWin) {
+      if (botWin.isMinimized()) botWin.restore()
+      botWin.show()
+      botWin.focus()
       return
     }
 
@@ -927,6 +992,8 @@ app.on('before-quit', () => {
   stopWorkspaceWatcher()
   // 停止 Chat 工具配置文件监听
   stopChatToolsWatcher()
+  // 释放订阅额度快照 store（清除用量去抖定时器）
+  disposePlanQuotaStore()
   // 停止所有 Bridge
   stopBridgeSelfHealing()
   stopAllBridges()
@@ -960,6 +1027,15 @@ app.on('before-quit', () => {
   void stopOpenApiServer().catch((error) => {
     console.error('[开放API] 关闭失败:', error)
   })
+})
+
+// Proma Bot 引擎：停例行 ticker 并释放目录锁。
+app.on('before-quit', () => {
+  try {
+    stopBotRuntime()
+  } catch (error) {
+    console.error('[Proma Bot] 引擎停止失败:', error)
+  }
 })
 
 // 开放 API：单独追加导入，避免改动文件头部既有 import 行（ESM 顶层 import 会自动提升）。

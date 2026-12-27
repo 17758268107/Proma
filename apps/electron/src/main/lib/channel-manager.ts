@@ -46,6 +46,7 @@ import { refreshGithubCopilotOAuth } from './github-copilot-oauth-service'
 import { refreshXaiOAuth } from './xai-oauth-service'
 import { refreshXaiOAuthCredentialsSerial, rememberXaiOAuthCredentials } from './xai-oauth-credentials'
 import { parseCodexPlanQuotaResponse } from './codex-plan-quota'
+import { parseKimiPlanQuotaWindows } from './kimi-plan-quota'
 import { queryGithubCopilotPlanQuota } from './github-copilot-plan-quota'
 import { listCodexModels, listGithubCopilotModels, listXaiModels } from './adapters/pi-model-registry'
 import { getFetchFn } from './proxy-fetch'
@@ -1308,43 +1309,12 @@ async function queryKimiPlanQuota(apiKey: string, proxyUrl?: string): Promise<Ch
   if (data.code) {
     return createUnsupportedPlanQuota('kimi-coding', `Kimi 额度查询失败: ${data.code}`)
   }
-  if (!data.usage) {
+  // 0.25.62 起优先按分窗口解析：新 usages 形状（limit_5h / limit_month_total / limit_7d）
+  // 与旧 usage + limits[].detail 形状都走 parseKimiPlanQuotaWindows。
+  // 解析不出任何窗口时视为不支持（旧逻辑会强制把 data.usage 顶层摘要标成"每周额度"，是误标）。
+  const windows = parseKimiPlanQuotaWindows(data)
+  if (windows.length === 0) {
     return createUnsupportedPlanQuota('kimi-coding', 'Kimi 未返回订阅额度数据')
-  }
-
-  const windows: ChannelPlanQuotaWindow[] = []
-  const summaryRemaining = clampPercent(Number(data.usage.remaining ?? 0))
-  const summaryUsed = clampPercent(Number(data.usage.used ?? (100 - summaryRemaining)))
-  windows.push({
-    type: 'weekly',
-    label: '每周额度',
-    remainingPercent: summaryRemaining,
-    usedPercent: summaryUsed,
-    ...planQuotaResetAt(data.usage.resetTime),
-  })
-
-  for (const item of data.limits ?? []) {
-    const remaining = clampPercent(Number(item.detail.remaining ?? 0))
-    const used = clampPercent(Number(item.detail.used ?? (100 - remaining)))
-    const duration = item.window.duration
-    const isFiveHourWindow = (duration === 5 && item.window.timeUnit === 'TIME_UNIT_HOUR')
-      || (duration === 300 && item.window.timeUnit === 'TIME_UNIT_MINUTE')
-    const unitLabel = item.window.timeUnit === 'TIME_UNIT_HOUR'
-      ? '小时'
-      : item.window.timeUnit === 'TIME_UNIT_MINUTE'
-        ? '分钟'
-        : item.window.timeUnit === 'TIME_UNIT_DAY'
-          ? '天'
-          : item.window.timeUnit === 'TIME_UNIT_MONTH'
-            ? '月'
-            : item.window.timeUnit
-    windows.push({
-      type: isFiveHourWindow ? '5h' : 'custom',
-      label: isFiveHourWindow ? '每 5 小时' : `${duration} ${unitLabel}`,
-      remainingPercent: remaining,
-      usedPercent: used,
-      ...planQuotaResetAt(item.detail.resetTime),
-    })
   }
 
   return {

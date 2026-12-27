@@ -45,6 +45,70 @@ export function sanitizeGeneratedTitle(title: string | unknown): string | null {
 }
 
 /**
+ * Anthropic 协议族渠道（`@proma/core` 用 AnthropicAdapter 承载的一组 provider）。
+ *
+ * 这些渠道的 `parseTitleResponse` 在没有 `text` 块时会退化成「取 thinking 块最后一行」，
+ * 于是 Kimi / MiniMax 这类思考模型的推理片段会被写进会话标题（官方 v0.25.52 修复项）。
+ * 共享包源码不在本仓库管控范围（`packages/core` 为空目录），因此在应用层覆盖解析。
+ */
+const ANTHROPIC_PROTOCOL_PROVIDERS: ReadonlySet<string> = new Set([
+  'anthropic',
+  'anthropic-compatible',
+  'deepseek',
+  'kimi-api',
+  'kimi-coding',
+  'zhipu-coding',
+  'zhipu-coding-team',
+  'minimax',
+  'qwen-anthropic',
+  'qwen-token-plan',
+  'xiaomi',
+  'xiaomi-token-plan',
+])
+
+/** 该渠道的标题响应需要严格解析（只接受 text 块），避免思考内容被当成标题。 */
+export function requiresStrictTitleParsing(provider: string): boolean {
+  return ANTHROPIC_PROTOCOL_PROVIDERS.has(provider)
+}
+
+/**
+ * 取不到可用 AI 标题时，用首条用户消息兜底重命名的渠道。
+ *
+ * 这些渠道要么不支持稳定的轻量标题请求，要么（Kimi 订阅/API）标题请求会被思考内容占满，
+ * 与其留下默认标题，不如直接用用户的第一条消息。
+ */
+export function shouldFallbackToInputTitle(provider: string): boolean {
+  return (
+    provider === 'google'
+    || provider === 'custom'
+    || provider === 'openai-codex'
+    || provider === 'kimi-coding'
+    || provider === 'kimi-api'
+  )
+}
+
+/**
+ * Anthropic 消息响应的严格标题解析。
+ *
+ * 只拼接 `type === 'text'` 的内容块；`stop_reason === 'max_tokens'` 说明输出被截断，
+ * 此时往往只有思考块有内容，整份响应按不可用处理，交给首条消息兜底。
+ */
+export function parseAnthropicTitle(body: unknown): string | null {
+  const data = body as { stop_reason?: unknown; content?: unknown } | null
+  if (!data || data.stop_reason === 'max_tokens' || !Array.isArray(data.content)) return null
+  const text = data.content
+    .filter((block): block is { type: 'text'; text: string } =>
+      !!block
+      && typeof block === 'object'
+      && (block as { type?: unknown }).type === 'text'
+      && typeof (block as { text?: unknown }).text === 'string')
+    .map((block) => block.text)
+    .join('')
+    .trim()
+  return text || null
+}
+
+/**
  * 无法调用标题模型时，基于首条用户消息生成一个稳定兜底标题。
  *
  * ChatGPT (Codex) OAuth 使用 Pi SDK 的 Codex Responses 协议，不适配当前

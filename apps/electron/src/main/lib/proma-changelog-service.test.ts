@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from 'bun:test'
-import { listPromaChangelog } from './proma-changelog-service'
+import { isEntryVersionAtMost, listPromaChangelog } from './proma-changelog-service'
 
 /** 构造一个 JSON 响应 */
 function jsonResponse(body: unknown, status = 200): Response {
@@ -22,6 +22,19 @@ async function withFetchStub<T>(
     globalThis.fetch = original
   }
 }
+
+describe('更新日志版本过滤', () => {
+  test('Given 超前/当前/更旧版本 When 与当前版本比较 Then 仅超前版本被判定过滤', () => {
+    expect(isEntryVersionAtMost('v0.25.52', '0.25.29')).toBe(false)
+    expect(isEntryVersionAtMost('v0.25.29', '0.25.29')).toBe(true)
+    expect(isEntryVersionAtMost('v0.25.6', '0.25.29')).toBe(true)
+    expect(isEntryVersionAtMost('v0.25.100', '0.25.29')).toBe(false)
+    expect(isEntryVersionAtMost('v0.24.68', '0.25.29')).toBe(true)
+    expect(isEntryVersionAtMost('0.25.52', '0.25.29')).toBe(false)
+    expect(isEntryVersionAtMost('v0.9', '0.25.29')).toBe(true)
+    expect(isEntryVersionAtMost('v1.0.0', '0.25.29')).toBe(false)
+  })
+})
 
 describe('Proma 公开更新日志服务', () => {
   test('Given 接口正常返回 When 拉取更新日志 Then 条目与下一页游标原样透出', async () => {

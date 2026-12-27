@@ -200,6 +200,8 @@ function handleQueryStart(request: RuntimeRequest): void {
     ),
   }
   ;(utilityInput as Record<string, unknown>).customTools = createProxyCustomTools(active, queryInput.customTools)
+  // 0.25.62：MCP 工具经 workspaceMcpTools 单独代理回主进程执行。
+  ;(utilityInput as Record<string, unknown>).workspaceMcpTools = createProxyCustomTools(active, queryInput.workspaceMcpTools)
   void pumpQuery(active, utilityInput as unknown as PiAgentQueryOptions)
 }
 

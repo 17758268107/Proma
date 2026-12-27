@@ -20,7 +20,6 @@ import { toast } from 'sonner'
 import { CornerDownLeft, Square, Settings, X, Copy, Check, Brain, Sparkles, ListTodo, Paperclip } from 'lucide-react'
 import { AgentMessages, type AgentHistoryQuoteNavigationRequest } from './AgentMessages'
 import { AgentHeader } from './AgentHeader'
-import { BotSessionBar } from '@/components/bot/BotSessionBar'
 import { BotRoutinesDialog } from '@/components/bot/BotRoutinesDialog'
 import { AgentMessageQueue } from './AgentMessageQueue'
 import { SkillMentionNamesProvider } from './SkillMentionNamesProvider'
@@ -3274,8 +3273,6 @@ export function AgentView({ sessionId, embedded = false }: AgentViewProps): Reac
       >
         {/* 临时 Agent 已由右侧 Tab 表明归属，避免在窄面板重复渲染全局标题栏。 */}
         {!embedded && <AgentHeader sessionId={sessionId} />}
-        {/* Bot 主会话：在标题栏下方展示 Bot 身份、例行任务 / 子任务 / 档案入口。 */}
-        {!embedded && <BotSessionBar sessionId={sessionId} />}
 
         <div className={cn(
           'flex min-h-0 flex-1 w-full flex-col overflow-hidden',

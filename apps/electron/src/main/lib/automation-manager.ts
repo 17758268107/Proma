@@ -28,7 +28,7 @@ interface AutomationsIndex {
   automations: Automation[]
 }
 
-const INDEX_VERSION = 4
+const INDEX_VERSION = 5
 
 /**
  * 兼容历史字段：

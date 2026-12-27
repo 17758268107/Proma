@@ -1,10 +1,15 @@
 import { describe, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 
 const viewSource = readFileSync(new URL('../../renderer/components/agent/AgentView.tsx', import.meta.url), 'utf-8')
 const orchestratorSource = readFileSync(new URL('./agent-orchestrator.ts', import.meta.url), 'utf-8')
 const preloadSource = readFileSync(new URL('../../preload/index.ts', import.meta.url), 'utf-8')
-const sharedTypesSource = readFileSync(new URL('../../../../../packages/shared/src/types/agent.ts', import.meta.url), 'utf-8')
+// 本地分叉的 packages/shared 为空目录，shared 源只在 node_modules 安装副本里；两处按存在取。
+const sharedAgentCandidates = [
+  new URL('../../../../../packages/shared/src/types/agent.ts', import.meta.url),
+  new URL('../../../../../node_modules/@proma/shared/src/types/agent.ts', import.meta.url),
+]
+const sharedTypesSource = readFileSync(sharedAgentCandidates.find((url) => existsSync(url)) ?? sharedAgentCandidates[0]!, 'utf-8')
 const shellSource = readFileSync(new URL('./agent-shell-snapshot.ts', import.meta.url), 'utf-8')
 const rewindHandler = viewSource.slice(
   viewSource.indexOf('const handleRewindConfirm ='),

@@ -63,6 +63,7 @@ export const TOOL_ICONS: Record<string, LucideIcon> = {
   TaskUpdate: ListChecks,
   TaskGet: FileSearch,
   TaskList: List,
+  TaskWrite: ListChecks,
   Agent: Bot,
   EnterPlanMode: Map,
   ExitPlanMode: MapPinOff,
@@ -139,6 +140,7 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   TaskUpdate: '更新任务',
   TaskGet: '查看任务',
   TaskList: '任务列表',
+  TaskWrite: '更新任务清单',
   Agent: 'Agent',
   EnterPlanMode: '正在生成计划',
   ExitPlanMode: '正在退出计划',
@@ -373,6 +375,14 @@ export function getInputSummary(
       const todos = input.todos
       if (Array.isArray(todos)) {
         return `${todos.length} 项待办`
+      }
+      return null
+    }
+
+    case 'TaskWrite': {
+      const todos = input.todos
+      if (Array.isArray(todos)) {
+        return `${todos.length} 项任务`
       }
       return null
     }

@@ -31,20 +31,25 @@ function stringValue(value: unknown): string | undefined {
 function parseJsonTaskList(text: string): ParsedTaskListItem[] | null {
   try {
     const parsed = JSON.parse(text)
+    // 官方 0.25.62 TaskWrite 结果是 { todos: [{ content, status }], counts }；
+    // 旧的 TaskList 工具是 { tasks: [...] } 或裸数组，两种形状都在这里兼容解析。
     const list = Array.isArray(parsed)
       ? parsed
-      : isRecord(parsed) && Array.isArray(parsed.tasks)
-        ? parsed.tasks
-        : null
+      : isRecord(parsed) && Array.isArray(parsed.todos)
+        ? parsed.todos
+        : isRecord(parsed) && Array.isArray(parsed.tasks)
+          ? parsed.tasks
+          : null
     if (!list) return null
 
     const items = list
       .filter(isRecord)
-      .map((item) => {
-        const id = stringValue(item.id ?? item.taskId ?? item.task_id)
-        const subject = stringValue(item.subject ?? item.title ?? item.name ?? item.description)
+      .map((item, index) => {
+        const subject = stringValue(item.content ?? item.subject ?? item.title ?? item.name ?? item.description)
+        if (!subject) return null
+        const id = stringValue(item.id ?? item.taskId ?? item.task_id) ?? String(index + 1)
         const status = stringValue(item.status) ?? 'pending'
-        return id && subject ? { id, subject, status } : null
+        return { id, subject, status }
       })
       .filter((item): item is ParsedTaskListItem => item !== null)
 

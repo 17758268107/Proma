@@ -2,7 +2,7 @@
  * BotHubSettings - 多平台机器人连接设置 Hub
  *
  * 左侧平台选择栏 + 右侧配置面板。
- * 支持飞书、Slack、钉钉、微信（WeClaw）四个平台。
+ * 支持飞书、Slack、钉钉、微信（WeClaw）、企业微信五个平台。
  */
 
 import * as React from 'react'
@@ -13,21 +13,25 @@ import { feishuBotStatesAtom } from '@/atoms/feishu-atoms'
 import { dingtalkBotStatesAtom } from '@/atoms/dingtalk-atoms'
 import { slackBotStatesAtom } from '@/atoms/slack-atoms'
 import { wechatBridgeStateAtom } from '@/atoms/wechat-atoms'
+import { wecomBotStatesAtom } from '@/atoms/wecom-atoms'
 import { FeishuSettings } from './FeishuSettings'
 import { SlackSettings } from './SlackSettings'
 import { DingTalkSettings } from './DingTalkSettings'
 import { WeChatSettings } from './WeChatSettings'
+import { WeComSettings } from './WeComSettings'
 import { BotDefaultSettings } from './BotDefaultSettings'
+import { BotEngineSettings } from './BotEngineSettings'
 import { PromaLogoSettings } from './PromaLogoSettings'
 import feishuLogo from '@/assets/bots/feishu.png'
 import dingtalkLogo from '@/assets/bots/dingding.png'
 import slackLogo from '@/assets/bots/slack.png'
 import wechatLogo from '@/assets/bots/wechat.png'
+import wecomLogo from '@/assets/integrations/wecom.png'
 import promaLogo from '@/assets/models/proma.png'
 
 // ===== 类型 =====
 
-type BotPlatformId = 'feishu' | 'slack' | 'dingtalk' | 'wechat' | 'defaults' | 'logos'
+type BotPlatformId = 'engine' | 'feishu' | 'slack' | 'dingtalk' | 'wechat' | 'wecom' | 'defaults' | 'logos'
 
 interface BotPlatformDef {
   id: BotPlatformId
@@ -44,6 +48,12 @@ interface BotPlatformDef {
 
 const PLATFORMS: readonly BotPlatformDef[] = [
   {
+    id: 'engine',
+    name: 'Proma Bot',
+    iconSrc: promaLogo,
+    iconBgClass: 'bg-muted',
+  },
+  {
     id: 'feishu',
     name: '飞书',
     iconSrc: feishuLogo,
@@ -59,6 +69,12 @@ const PLATFORMS: readonly BotPlatformDef[] = [
     id: 'wechat',
     name: '微信',
     iconSrc: wechatLogo,
+    iconBgClass: 'bg-green-500/15',
+  },
+  {
+    id: 'wecom',
+    name: '企业微信',
+    iconSrc: wecomLogo,
     iconBgClass: 'bg-green-500/15',
   },
   {
@@ -98,14 +114,16 @@ function PlatformStatusDot({ platformId }: { platformId: BotPlatformId }): React
   const dingtalkBotStates = useAtomValue(dingtalkBotStatesAtom)
   const slackBotStates = useAtomValue(slackBotStatesAtom)
   const wechatState = useAtomValue(wechatBridgeStateAtom)
+  const wecomBotStates = useAtomValue(wecomBotStatesAtom)
 
-  if (platformId === 'defaults' || platformId === 'logos') return null
+  if (platformId === 'engine' || platformId === 'defaults' || platformId === 'logos') return null
 
   const statusMap: Record<string, string> = {
     feishu: getPlatformStatus(feishuBotStates),
     dingtalk: getPlatformStatus(dingtalkBotStates),
     slack: getPlatformStatus(slackBotStates),
     wechat: wechatState.status,
+    wecom: getPlatformStatus(wecomBotStates),
   }
   const status = statusMap[platformId] ?? 'disconnected'
   const colorClass = BRIDGE_STATUS_COLORS[status as keyof typeof BRIDGE_STATUS_COLORS] ?? 'bg-gray-400'
@@ -173,6 +191,8 @@ function PlatformSidebarItem({
 /** 根据平台 ID 渲染对应设置组件 */
 function renderPlatformPanel(id: BotPlatformId): React.ReactElement {
   switch (id) {
+    case 'engine':
+      return <BotEngineSettings />
     case 'feishu':
       return <FeishuSettings />
     case 'slack':
@@ -181,6 +201,8 @@ function renderPlatformPanel(id: BotPlatformId): React.ReactElement {
       return <DingTalkSettings />
     case 'wechat':
       return <WeChatSettings />
+    case 'wecom':
+      return <WeComSettings />
     case 'defaults':
       return <BotDefaultSettings />
     case 'logos':

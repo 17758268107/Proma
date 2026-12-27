@@ -46,7 +46,7 @@ import { isSessionNotFoundError } from './error-patterns'
 import { AgentEventBus } from './agent-event-bus'
 import { isStaleActiveQueueError } from './agent-queue-routing'
 import { decryptApiKey, getChannelById, listChannels, persistCodexOAuthCredentials, persistGithubCopilotOAuthCredentials, persistXaiOAuthCredentials, resolveChannelRuntimeApiKey, resolveCodexOAuthCredentials, resolveGithubCopilotOAuthCredentials, resolveXaiOAuthCredentials } from './channel-manager'
-import { getAdapter, fetchTitle } from '@proma/core'
+import { getAdapter } from '@proma/core'
 import pkg from '../../../package.json' with { type: 'json' }
 import { getFetchFn } from './proxy-fetch'
 import { getEffectiveProxyUrl } from './proxy-settings-service'
@@ -61,7 +61,7 @@ import { getAgentWorkspacePath, getAgentSessionWorkspacePath, getSdkConfigDir, g
 import { getRuntimeStatus } from './runtime-init'
 import { getSettings } from './settings-service'
 import { buildSystemPrompt, buildDynamicContext } from './agent-prompt-builder'
-import { getBotBySessionId, resolveBotDesktopOperationEnabled } from './bot-manager'
+import { resolveBotDesktopOperationEnabled } from './bot-manager'
 import { resolveProjectInstructions } from './project-instruction-resolver'
 import { combinePromaInstructionFiles } from './adapters/pi-resource-loader-overrides'
 import { MAX_CONTEXT_MESSAGES, buildContextPrompt, buildRecoveryPrompt, buildReferencedSessionsPrompt } from './agent-session-context-prompt'
@@ -81,7 +81,8 @@ import { isVisibleRunMessage } from './agent-run-message-visibility'
 import { resolvePiThinkingLevel } from './agent-thinking-level'
 import { resolvePiReasoningCapability } from './adapters/pi-model-registry'
 import { generateCodexTitle } from './adapters/pi-codex-title-generator'
-import { createFallbackTitle, sanitizeGeneratedTitle, TITLE_PROMPT } from './title-generation'
+import { createFallbackTitle, sanitizeGeneratedTitle, shouldFallbackToInputTitle, TITLE_PROMPT } from './title-generation'
+import { fetchGeneratedTitle } from './title-request'
 import { claimWorkspaceMemoryRefreshOpportunity, getWorkspaceKnowledgeReviewStatus } from './agent-memory-refresh-service'
 import { getGlobalProfileStore } from './memory-global-profile'
 import { browserController } from './browser-controller'
@@ -393,21 +394,21 @@ export class AgentOrchestrator {
 
       const proxyUrl = await getEffectiveProxyUrl()
       const fetchFn = getFetchFn(proxyUrl)
-      const title = await fetchTitle(request, providerAdapter, fetchFn)
+      const title = await fetchGeneratedTitle(request, channel.provider, fetchFn)
       const result = title ? sanitizeGeneratedTitle(title) : null
       if (!result) {
         console.warn('[Agent 标题生成] API 未返回可用标题')
-        // 自定义渠道（custom）可能返回空/异常；任何取不到可用标题的情况
-        // 都回退到首行兜底，保证会话一定被重命名。
-        return (channel.provider === 'custom') ? createFallbackTitle(userMessage) : null
+        // 标题兜底渠道（Kimi / google / 自定义等）可能返回空标题或只有推理片段；
+        // 任何取不到可用标题的情况都回退到首行兜底，保证会话一定被重命名。
+        return shouldFallbackToInputTitle(channel.provider) ? createFallbackTitle(userMessage) : null
       }
 
       console.log(`[Agent 标题生成] 生成标题成功: "${result}"`)
       return result
     } catch (error) {
       console.warn('[Agent 标题生成] 生成失败:', error)
-      // 自定义渠道的服务端偶发返回空标题/异常响应/超时，异常路径同样要完成重命名。
-      return (channel.provider === 'custom') ? createFallbackTitle(userMessage) : null
+      // 标题兜底渠道的服务端偶发返回空标题/异常响应/超时，异常路径同样要完成重命名。
+      return shouldFallbackToInputTitle(channel.provider) ? createFallbackTitle(userMessage) : null
     }
   }
 
@@ -1303,16 +1304,8 @@ export class AgentOrchestrator {
       const knowledgeReview = workspaceSlug && !automationContext && !input.triggeredBy
         ? getWorkspaceKnowledgeReviewStatus(workspaceSlug)
         : undefined
-      const botPersona = (() => {
-        if (!sessionMeta?.sourceBotId) return undefined
-        try {
-          const bot = getBotBySessionId(sessionId)
-          return bot ? { name: bot.name, memory: bot.memory, botId: bot.id } : undefined
-        } catch (error) {
-          console.warn('[Agent 编排] 读取 Bot 档案失败，已跳过 Bot 提示词注入:', error)
-          return undefined
-        }
-      })()
+      // Bot 主会话已全部由三层引擎（main-bot-service）承担：旧 Agent 链路不再为
+      // Bot 会话注入人格提示词或协作派活工具，避免双轨并存。
       const systemPromptAppend = buildSystemPrompt({
         workspaceName: workspace?.name,
         workspaceSlug,
@@ -1330,7 +1323,6 @@ export class AgentOrchestrator {
         memoryRefreshOpportunity,
         globalProfilePath,
         knowledgeReview,
-        botPersona,
       }) + (automationContext ? `\n\n## 定时任务执行上下文\n\n${automationContext}` : '')
       const startAutoTitleGeneration = (): void => {
         if (titleGenerationStarted) return
@@ -1390,7 +1382,7 @@ export class AgentOrchestrator {
           event: { type: 'context_window', contextWindow },
         })
       }
-      const piCustomTools = [...piBuiltinTools, ...piMcpTools, ...(extensions.piCustomTools ?? [])]
+      const piCustomTools = [...piBuiltinTools, ...(extensions.piCustomTools ?? [])]
       let githubCopilotCredentialsSnapshot = githubCopilotOAuthCredentials
       const queryOptions: PiAgentQueryOptions = {
         sessionId,
@@ -1468,6 +1460,9 @@ export class AgentOrchestrator {
           maxBudgetUsd: appSettings.agentMaxBudgetUsd,
         }),
         ...(piCustomTools.length > 0 && { customTools: piCustomTools as PiAgentQueryOptions['customTools'] }),
+        // 0.25.62：MCP 工具与普通 customTools 分开传入，供超预算时按需搜索展开与跨进程代理。
+        ...(piMcpTools.length > 0 && { workspaceMcpTools: piMcpTools as PiAgentQueryOptions['workspaceMcpTools'] }),
+        ...(mentionedMcpServers?.length ? { mentionedMcpServers } : {}),
         onSessionId: handleSessionId,
         onPiEntryBindings: (bindings) => {
           const latest = getAgentSessionMeta(sessionId)

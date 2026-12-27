@@ -95,6 +95,13 @@ import { DEFAULT_CONTEXT_WINDOW, buildModel } from './pi-model-registry'
 import { PendingPromptSkillActivationTracker } from './pi-skill-activation-tracker'
 import { normalizePiToolResultDetails, serializePiToolResultPayload } from './pi-tool-result-json'
 import { createPiRetryTerminalGate, mapPiNativeRetryEvent } from './pi-retry-control'
+import { planToolHistory } from './pi-tool-history'
+import {
+  MAX_REQUEST_TOOLS,
+  installToolBudget,
+  planMcpTools,
+  projectToolDeclarations,
+} from './pi-mcp-tool-search'
 import {
   closePiRequestProxyDispatcher,
   createPiRequestProxyDispatcher,
@@ -151,6 +158,10 @@ export interface PiAgentQueryOptions extends AgentQueryInput {
   piAgentDir: string
   piSessionDir: string
   customTools?: ToolDefinition[]
+  /** Proma 主进程桥接的 MCP 工具；与 customTools 分开传入，超预算时按需搜索展开。 */
+  workspaceMcpTools?: ToolDefinition[]
+  /** 用户消息中显式 mention 的 MCP 服务器名；超预算时优先激活这些服务的工具。 */
+  mentionedMcpServers?: string[]
   onSessionId?: (sdkSessionId: string, sessionFile?: string) => void
   /** Pi final assistant UI UUID → 持久树状 session entry ID。 */
   onPiEntryBindings?: (bindings: Record<string, string>) => void
@@ -1037,6 +1048,51 @@ function normalizeStringArray(value: unknown): string[] | undefined {
   return items.length > 0 ? items : undefined
 }
 
+/** 官方 0.25.62 TaskWrite 的状态集合：整表替换式清单只承认这三种状态。 */
+const TASK_WRITE_STATUSES = ['pending', 'in_progress', 'completed'] as const
+
+type TaskWriteStatus = typeof TASK_WRITE_STATUSES[number]
+
+interface TaskWriteItem {
+  content: string
+  status: TaskWriteStatus
+}
+
+/** 与官方一致：逐条校验 todos，描述去空白非空且不可重复，状态必须落在枚举内。 */
+function normalizeTaskWriteItems(raw: unknown): TaskWriteItem[] {
+  if (!Array.isArray(raw)) throw new Error('todos 必须是数组')
+  const items: TaskWriteItem[] = []
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    if (typeof entry !== 'object' || entry === null) throw new Error('todos 的每一项必须是对象')
+    const record = entry as Record<string, unknown>
+    const content = typeof record.content === 'string' ? record.content.trim() : ''
+    if (!content) throw new Error('任务描述 content 不能为空')
+    if (seen.has(content)) throw new Error(`任务描述重复：${content}`)
+    seen.add(content)
+    const status = record.status
+    if (typeof status !== 'string' || !(TASK_WRITE_STATUSES as readonly string[]).includes(status)) {
+      throw new Error('任务状态必须是 pending、in_progress 或 completed')
+    }
+    items.push({ content, status: status as TaskWriteStatus })
+  }
+  return items
+}
+
+interface TaskWriteCounts {
+  pending: number
+  inProgress: number
+  completed: number
+}
+
+function countTaskWriteItems(items: TaskWriteItem[]): TaskWriteCounts {
+  return {
+    pending: items.filter((item) => item.status === 'pending').length,
+    inProgress: items.filter((item) => item.status === 'in_progress').length,
+    completed: items.filter((item) => item.status === 'completed').length,
+  }
+}
+
 function buildPromaProductToolDefinitions(sdk: PiSdk, canUseTool: PiAgentQueryOptions['canUseTool']): ToolDefinition[] {
   const tasks = new Map<string, PromaTaskItem>()
 
@@ -1091,6 +1147,30 @@ function buildPromaProductToolDefinitions(sdk: PiSdk, canUseTool: PiAgentQueryOp
       async execute(_toolCallId, params) {
         const input = params as Record<string, unknown>
         return createJsonToolResult({ answers: input.answers ?? {} })
+      },
+    }),
+    sdk.defineTool({
+      name: 'TaskWrite',
+      label: '更新任务清单',
+      description: '记录并更新当前会话的任务清单，用于规划多步骤工作并展示进度；单步的简单任务不需要调用。开始前先按具体步骤建好任务；工作期间把正在处理的任务标为 in_progress（并行推进时可以有多项）；某项完成后立即标为 completed。',
+      promptSnippet: '维护当前会话的可见任务清单：提交完整清单（整表替换），用 pending / in_progress / completed 表示进度。',
+      parameters: Type.Object({
+        todos: Type.Array(
+          Type.Object({
+            content: Type.String({ description: '一条简短的任务描述，用祈使句说明这一步要做什么。' }),
+            status: Type.Union([
+              Type.Literal('pending'),
+              Type.Literal('in_progress'),
+              Type.Literal('completed'),
+            ], { description: 'pending（未开始）| in_progress（正在做）| completed（已完成）。' }),
+          }),
+          { description: '完整任务清单，会替换掉之前的清单。' },
+        ),
+      }),
+      async execute(_toolCallId, params) {
+        const input = params as Record<string, unknown>
+        const todos = normalizeTaskWriteItems(input.todos)
+        return createJsonToolResult({ todos, counts: countTaskWriteItems(todos) })
       },
     }),
     sdk.defineTool({
@@ -1555,13 +1635,19 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       const autoCompactionReserveTokens = calculatePiAutoCompactionReserveTokens(
         model.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
       )
+      // 历史长输出分页回查（0.25.62）：恢复已有会话时把较早的长 toolResult 投影为精简预览，
+      // 并注册只读 RecallToolOutput 工具；原文仍完整保留在会话 artifact 中。
+      const historyPlan = sessionFile && !input.compactRequest
+        ? planToolHistory(sdk, sessionManager.buildSessionProjection().messages, model.contextWindow ?? DEFAULT_CONTEXT_WINDOW)
+        : undefined
       let compactContextRequested = false
       let pendingCompactionContinuation: string | undefined
       let automaticCompactionContinuations = 0
       let pendingTerminalResult: SDKMessage | undefined
       /** 当前压缩是否紧随一个成功完成的主 Agent turn。 */
       let completedAgentTurnPendingCompaction = false
-      const customTools = [
+      const fixedTools: ToolDefinition[] = [
+        ...(historyPlan ? wrapCustomToolDefinitions([historyPlan.tool], input.canUseTool) : []),
         buildCurrentSessionCompactionTool(
           sdk,
           () => { compactContextRequested = true },
@@ -1577,6 +1663,22 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         ...buildPromaProductToolDefinitions(sdk, input.canUseTool),
         ...wrapCustomToolDefinitions(input.customTools, input.canUseTool),
       ]
+      // MCP 工具按需搜索展开（0.25.62）：固定工具 + 外部 MCP 工具超预算时，MCP 工具转为
+      // deferred 并注册 tool_search；未超预算时保持全部直接声明。
+      const modelCompat = (model as { compat?: Record<string, unknown> }).compat
+      const hasMidConvoToolPlaceholder = (model as { api?: string }).api === 'anthropic-messages'
+        && !!modelCompat
+        && modelCompat.supportsMidConvoToolChanges === true
+        && modelCompat.supportsMidConvoSystemMessages === true
+      const declarationBudget = MAX_REQUEST_TOOLS - (hasMidConvoToolPlaceholder ? 1 : 0)
+      const toolPlan = planMcpTools(
+        sdk,
+        fixedTools,
+        wrapCustomToolDefinitions(input.workspaceMcpTools, input.canUseTool),
+        input.mentionedMcpServers ?? [],
+        declarationBudget,
+      )
+      const customTools = toolPlan.tools
 
       const settingsManager = sdk.SettingsManager.inMemory({
         // 使用 Pi SDK 原生压缩策略：
@@ -1616,6 +1718,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
           })
         : undefined
       const extensionFactories = [
+        ...(toolPlan.extension ? [toolPlan.extension] : []),
         ...(projectInstructionScope ? [projectInstructionScope.createExtension()] : []),
         ...(openAIReasoningProfile
           ? [createOpenAIReasoningRequestExtension({
@@ -1665,15 +1768,19 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         noTools: 'builtin',
         customTools,
       })
+      // 工具预算守卫：超预算方案激活初始工具与 tool_search；并在请求前校验线上工具数。
+      installToolBudget(session, toolPlan, MAX_REQUEST_TOOLS)
       session.agent.toolExecution = 'sequential'
       // Pi session artifact 可以来自旧版本，不能假设其历史 tool_result 已通过当前校验。
       // transformContext 在每个 provider 请求前执行，能隔离 resume 的坏图片而不篡改原 artifact。
       // v0.25.0 对齐：超限图片在送模前自动压缩，避免 provider 以「图片过大」中断任务。
       const previousTransformContext = session.agent.transformContext
       session.agent.transformContext = async (messages, signal) => {
-        const sanitized = sanitizePiMessageImageContent(
-          await previousTransformContext?.(messages, signal) ?? messages,
-        )
+        const transformed = await previousTransformContext?.(messages, signal) ?? messages
+        // 0.25.62：请求前投影超预算的增量工具声明，并把旧长工具结果替换为精简预览。
+        const projected = projectToolDeclarations(transformed, declarationBudget)
+        const withHistory = historyPlan ? historyPlan.project(projected) : projected
+        const sanitized = sanitizePiMessageImageContent(withHistory)
         return compressPiMessageImages(sanitized)
       }
       // Pi 0.86 的 transcript-aware before_agent_start extension 会在下一轮注入动态项目指令。
