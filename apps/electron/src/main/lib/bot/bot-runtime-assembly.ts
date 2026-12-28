@@ -10,6 +10,7 @@
  */
 
 import { app, BrowserWindow } from 'electron'
+import { join } from 'node:path'
 import { LOCAL_BOT_OWNER } from './bot-quota'
 import { botStore } from './bot-store'
 import { getBotWindow, openBotWindow, sendToBotWindow } from './bot-chat-window'
@@ -34,6 +35,7 @@ import { createPlanningTools } from './tools/planning'
 import { createRoutineTool } from './tools/routine'
 import { createMainTaskTools } from './tools/task-tools'
 import { createPeerTools } from './tools/peer-bots'
+import { createMemoryTools } from './tools/memory'
 import { listTaskSummaries, type TaskListArgs } from './task-history'
 import { BOT_ENGINE_IPC } from '../../../types/bot/ipc'
 import type { PeerToolHost } from './peer-bots'
@@ -313,6 +315,7 @@ function build(): BotRuntimeAssembly {
       ...createPlanningTools({ dir: sessionDir, assertActive }),
       ...createMainTaskTools(taskToolHost(ownerId, botId)),
       ...createPeerTools(peerHostFor(ownerId, botId)),
+      ...createMemoryTools({ memoryDir: () => join(workDir(), 'memory'), assertActive }),
       createRoutineTool({
         command: async (cmd: RoutineCommand) => {
           const result = await routineRef.command(ownerId, botId, cmd)

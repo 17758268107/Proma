@@ -104,6 +104,7 @@ export const MAIN_BOT_ALLOW_TOOLS = [
   'task', 'read_board', 'list_boards', 'cancel_task', 'read_routine_report',
   'fetch_plugin_list', 'fetch_plugin_content',
   'web_search', 'web_fetch',
+  'memory_list', 'memory_read', 'memory_search', 'memory_write',
 ] as const
 
 /** ask_user 的入参结构（slice L161 schema2）。 */
@@ -201,6 +202,10 @@ export function botSystemPrompt(
     + '名称/颜色/形状只在用户明确要求时用 Bot 管理界面改。单次任务细节、临时纠错不要写入长期指令。',
     'update_bot 替换对应字段且不影响会话/任务；保存后当前回合即生效，不要说"重启后生效"。',
     '当你察觉到用户在当前提供的上下文具备你不知道的信息，并且与用户的工作相关，如果沉淀下来可以明确有效帮助你更好的完成用户的任务，你可以调用 ask_user 来询问用户是否允许你更新具体的职责或指令，需要提前说清具体的改动项目和原因',
+    '记忆系统：你有跨会话记忆能力（memory_list / memory_read / memory_search / memory_write）。'
+    + '当用户提到"记住""之前说过""上次"或涉及长期偏好、项目上下文、历史决策时，先用 memory_search 搜索已有记忆；'
+    + '没有相关记忆时用 memory_write 保存（Markdown 格式，首行用 # 标题）。'
+    + '新会话开始时可用 memory_list 查看已有记忆。不要把凭据、令牌、私钥写入记忆。',
     options.peerGuidance ?? '',
     '用户要问就直接回答；要选项用 ask_user（question + 互斥 options，开放式留空 options）。',
     '多步工作要先用一句话说"我要做什么"再动手；长过程可用 reply_user 播报阶段进展。',
