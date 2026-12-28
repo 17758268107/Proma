@@ -6,6 +6,7 @@ index 5c1e06a..b9f2d1e 100644
      "ended without",
      "stream ended before message_stop",
      "stream ended before a terminal response event",
+     "stream ended before a terminal event",
      "http2 request did not get a response",
 +    // HTTP chunked/SSE proxies can close before the complete response body arrives.
 +    "unexpected non-whitespace character after JSON",

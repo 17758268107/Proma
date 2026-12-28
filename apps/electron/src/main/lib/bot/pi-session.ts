@@ -1044,10 +1044,10 @@ export async function openPiSession(deps: PiSessionDeps): Promise<BotPiSession> 
   installTurnContext(session, deps)
 
   // pi-durable checkpoint：为 Bot 会话叠加一层持久化回合记录，进程死亡后可据此判定未完成回合。
-  // 打开失败不阻塞会话启动（checkpoint 是增强能力，非关键路径）。
+  // 打开失败（pi-durable/chord 子路径缺失等）时返回 null，checkpoint 降级为不可用，不阻塞会话启动。
   let checkpoint: BotCheckpoint | undefined
   try {
-    checkpoint = await openBotCheckpoint({ sessionDir: deps.sessionDir })
+    checkpoint = (await openBotCheckpoint({ sessionDir: deps.sessionDir })) ?? undefined
   } catch (error) {
     console.warn('[bot] pi-durable checkpoint 初始化失败，回合落盘不可用：', error)
   }

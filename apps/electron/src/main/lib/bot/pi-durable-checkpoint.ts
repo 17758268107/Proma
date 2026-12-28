@@ -11,16 +11,15 @@
  * 都写进 durable storage，进程死亡后可从 storage 扫描出未完成回合，为「死亡续跑」
  * 提供事实依据。不替换运行时、不接管工具调度、不改变现有消息流。
  *
+ * 注意：pi-durable 内部依赖 chord 的 ./watch ./output ./sqlite 等子路径，这些子路径
+ * 在 chord 0.87.1 的 dist 中可能不存在。因此本模块使用动态 import() 加载 pi-durable，
+ * 加载失败时优雅降级（checkpoint 不可用但不影响应用运行）。
+ *
  * 接入点：pi-session.ts 的 openPiSession —— 在 send 前 beginTurn、回合结束后
  * completeTurn、dispose 时 close。恢复判定由调用方（main-bot-service）在打开会话时
  * 调 readInterruptedTurns 获取。
  */
 
-import { createSession } from '@earendil-works/pi-durable'
-import { openNodeJsonlStorage } from '@earendil-works/pi-durable/storage/jsonl/node'
-import { TODO_CONTEXT } from '@earendil-works/chord/context'
-import type { Context } from '@earendil-works/chord'
-import { defineDoc, type SessionDocToken } from '@earendil-works/pi-durable'
 import { join } from 'node:path'
 import { mkdirSync } from 'node:fs'
 
@@ -39,29 +38,6 @@ export interface TurnCheckpoint {
   replySummary?: string
 }
 
-/** 会话级文档结构：保存本会话所有回合的 checkpoint。 */
-interface BotCheckpointDoc {
-  version: 1
-  turns: TurnCheckpoint[]
-}
-
-/** defineDoc 返回的 token（session 作用域）。 */
-const BOT_CHECKPOINT_DOC: SessionDocToken<BotCheckpointDoc> = defineDoc<BotCheckpointDoc>({
-  kind: 'proma.bot.turn-checkpoint',
-  version: 1,
-  scope: 'session',
-  initial: () => ({ version: 1, turns: [] }),
-  migrate: (value) => value as BotCheckpointDoc,
-  // 每次回合变更都落为完整 base，不做增量 delta，保证崩溃后可完整读回。
-  checkpointWhen: () => true,
-})
-
-const SUMMARY_LIMIT = 500
-
-function summarize(text: string): string {
-  return text.length > SUMMARY_LIMIT ? `${text.slice(0, SUMMARY_LIMIT)}…` : text
-}
-
 /** Bot checkpoint 句柄。与 Pi AgentSession 并行存在，不干涉其生命周期。 */
 export interface BotCheckpoint {
   /** 开始一个回合，写入 in_progress checkpoint。 */
@@ -74,21 +50,73 @@ export interface BotCheckpoint {
   close(): Promise<void>
 }
 
+const SUMMARY_LIMIT = 500
+
+function summarize(text: string): string {
+  return text.length > SUMMARY_LIMIT ? `${text.slice(0, SUMMARY_LIMIT)}…` : text
+}
+
+/** 内部句柄类型（延迟加载 pi-durable）。 */
+interface DurableRuntime {
+  createSession: (storage: any) => any
+  defineDoc: (def: any) => any
+  openNodeJsonlStorage: (dir: string, ctx: any) => Promise<any>
+  TODO_CONTEXT: any
+}
+
+let runtimePromise: Promise<DurableRuntime | null> | null = null
+
+/**
+ * 动态加载 pi-durable 运行时。chord 子路径缺失等加载失败时返回 null，
+ * checkpoint 功能降级为不可用，不影响应用运行。
+ */
+async function loadDurableRuntime(): Promise<DurableRuntime | null> {
+  if (runtimePromise) return runtimePromise
+  runtimePromise = (async () => {
+    try {
+      const piDurable = await import('@earendil-works/pi-durable')
+      const { openNodeJsonlStorage } = await import('@earendil-works/pi-durable/storage/jsonl/node')
+      const chordCtx = await import('@earendil-works/chord/context')
+      return {
+        createSession: piDurable.createSession,
+        defineDoc: piDurable.defineDoc,
+        openNodeJsonlStorage,
+        TODO_CONTEXT: chordCtx.TODO_CONTEXT,
+      }
+    } catch (error) {
+      console.warn('[bot] pi-durable 运行时加载失败，checkpoint 功能降级为不可用：', error)
+      return null
+    }
+  })()
+  return runtimePromise
+}
+
 /**
  * 打开（或创建）一个 Bot 会话的持久化 checkpoint 层。
- *
- * @param dirs.sessionDir Bot 会话目录；checkpoint storage 放在其下 `durable/` 子目录。
+ * pi-durable 加载失败时返回 null，调用方应据此降级。
  */
-export async function openBotCheckpoint(dirs: { sessionDir: string }): Promise<BotCheckpoint> {
+export async function openBotCheckpoint(dirs: { sessionDir: string }): Promise<BotCheckpoint | null> {
+  const runtime = await loadDurableRuntime()
+  if (!runtime) return null
+
   const durableDir = join(dirs.sessionDir, 'durable')
   mkdirSync(durableDir, { recursive: true })
 
-  const storage = await openNodeJsonlStorage(durableDir, TODO_CONTEXT)
-  const session = createSession(storage)
-  const context: Context = TODO_CONTEXT
+  const storage = await runtime.openNodeJsonlStorage(durableDir, runtime.TODO_CONTEXT)
+  const session = runtime.createSession(storage)
+  const context = runtime.TODO_CONTEXT
+
+  const BOT_CHECKPOINT_DOC = runtime.defineDoc({
+    kind: 'proma.bot.turn-checkpoint',
+    version: 1,
+    scope: 'session',
+    initial: () => ({ version: 1, turns: [] }),
+    migrate: (value: any) => value,
+    checkpointWhen: () => true,
+  })
 
   const writeTurns = async (mutator: (turns: TurnCheckpoint[]) => void): Promise<void> => {
-    await session.commit(async (tx) => {
+    await session.commit(async (tx: any) => {
       const draft = await tx.doc(BOT_CHECKPOINT_DOC)
       mutator(draft.turns)
     }, context)
@@ -120,7 +148,7 @@ export async function openBotCheckpoint(dirs: { sessionDir: string }): Promise<B
 
     async readInterruptedTurns() {
       const snapshot = await session.snapshot(BOT_CHECKPOINT_DOC, context)
-      return (snapshot?.turns ?? []).filter((t) => t.phase === 'in_progress')
+      return (snapshot?.turns ?? []).filter((t: TurnCheckpoint) => t.phase === 'in_progress')
     },
 
     async close() {
