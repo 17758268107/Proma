@@ -1671,12 +1671,15 @@ export class PiAgentAdapter implements AgentProviderAdapter {
         && modelCompat.supportsMidConvoToolChanges === true
         && modelCompat.supportsMidConvoSystemMessages === true
       const declarationBudget = MAX_REQUEST_TOOLS - (hasMidConvoToolPlaceholder ? 1 : 0)
+      // codemode 由扩展注册、通过 setActiveToolsByName 激活，激活后占用 1 个线上工具声明名额。
+      // 规划 MCP 工具预算时预留该名额，避免 codemode 激活后线上工具数超限。
+      const mcpToolBudget = declarationBudget - 1
       const toolPlan = planMcpTools(
         sdk,
         fixedTools,
         wrapCustomToolDefinitions(input.workspaceMcpTools, input.canUseTool),
         input.mentionedMcpServers ?? [],
-        declarationBudget,
+        mcpToolBudget,
       )
       const customTools = toolPlan.tools
 
@@ -1720,6 +1723,7 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       const extensionFactories = [
         ...(toolPlan.extension ? [toolPlan.extension] : []),
         ...(projectInstructionScope ? [projectInstructionScope.createExtension()] : []),
+        sdk.createCodemodeExtension(),
         ...(openAIReasoningProfile
           ? [createOpenAIReasoningRequestExtension({
               profile: openAIReasoningProfile,
@@ -1770,6 +1774,11 @@ export class PiAgentAdapter implements AgentProviderAdapter {
       })
       // 工具预算守卫：超预算方案激活初始工具与 tool_search；并在请求前校验线上工具数。
       installToolBudget(session, toolPlan, MAX_REQUEST_TOOLS)
+      // codemode：扩展已注册该工具（默认 inactive），这里与既有激活工具合并后一并激活，
+      // 让模型可用 codemode 写脚本批量调用工具（含 deferred 工具与 nested 调用）。
+      const activeNames = new Set(session.getActiveToolNames())
+      activeNames.add('codemode')
+      session.setActiveToolsByName([...activeNames])
       session.agent.toolExecution = 'sequential'
       // Pi session artifact 可以来自旧版本，不能假设其历史 tool_result 已通过当前校验。
       // transformContext 在每个 provider 请求前执行，能隔离 resume 的坏图片而不篡改原 artifact。

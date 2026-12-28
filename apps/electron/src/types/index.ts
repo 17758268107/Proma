@@ -7,6 +7,7 @@
 export * from './settings'
 export * from './user-profile'
 export * from './enterprise-skills'
+export * from './pi-package'
 export * from './open-api'
 export * from './wecom'
 export * from './bot/bot-channel'

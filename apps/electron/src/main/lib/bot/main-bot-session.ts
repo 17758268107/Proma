@@ -310,7 +310,7 @@ export async function openBotSession(options: MainBotSessionOptions): Promise<Bo
   if (!profile) throw new Error(`Bot 不存在或不属于当前账号：${owner ? '本地用户' : ''}`)
 
   const { systemPrompt, allowTools, customTools } = mainSessionTools(options)
-  return openPiSession({
+  const session = await openPiSession({
     sessionDir: options.sessionDir,
     workDir: options.workDir,
     agentDir: options.agentDir,
@@ -339,6 +339,22 @@ export async function openBotSession(options: MainBotSessionOptions): Promise<Bo
     assertActive: options.assertActive,
     onDelegation: undefined,
   })
+
+  // pi-durable checkpoint 恢复判定：扫描上次进程死亡时未完成的回合。
+  // 仅记录日志供上层诊断，不自动重放（重放需用户确认，避免重复执行副作用）。
+  try {
+    const interrupted = await session.readInterruptedTurns?.()
+    if (interrupted?.length) {
+      console.warn(
+        `[bot] 检测到 ${interrupted.length} 个未完成回合（可能由上次进程中断导致）：`,
+        interrupted.map((t) => ({ inputId: t.inputId, summary: t.inputSummary, startedAt: t.startedAt })),
+      )
+    }
+  } catch (error) {
+    console.warn('[bot] 未完成回合扫描失败：', error)
+  }
+
+  return session
 }
 
 /** 工具执行守卫（slice L191-200 guard 的本地版）：委托态只允许只读工具。 */

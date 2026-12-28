@@ -11,6 +11,9 @@ import { USER_PROFILE_IPC_CHANNELS, SETTINGS_IPC_CHANNELS, SCRATCH_PAD_IPC_CHANN
 // 企业 Skills（本地共享目录形式的团队共享库）：单独成行导入，不改动上一行既有 import
 import { ENTERPRISE_SKILLS_IPC_CHANNELS } from '../types'
 import type { EnterpriseSkillInstallInput, EnterpriseSkillInstallResult, EnterpriseSkillPreview, EnterpriseSkillSummary } from '../types'
+// Pi 包管理（批 E）：对接 pi install/list/remove
+import { PI_PACKAGE_IPC_CHANNELS } from '../types'
+import type { PiPackageInstallInput, PiPackageInstallResult, PiPackageRemoveInput, PiPackageRemoveResult, PiPackageSummary } from '../types'
 import { WECOM_IPC_CHANNELS } from '../types'
 import type { WeComBotConfigInput, WeComBotBridgeState } from '../types'
 import type {
@@ -1574,6 +1577,13 @@ export interface ElectronAPI {
   previewEnterpriseSkill: (id: string) => Promise<EnterpriseSkillPreview>
   /** 安装企业 skill 包到当前项目或全局 */
   installEnterpriseSkill: (input: EnterpriseSkillInstallInput) => Promise<EnterpriseSkillInstallResult>
+  // ===== Pi 包管理（批 E · 对接 pi install/list/remove）=====
+  /** 列出已配置的 Pi 包（user + project scope） */
+  listPiPackages: (cwd?: string) => Promise<PiPackageSummary[]>
+  /** 安装一个 Pi 包 */
+  installPiPackage: (input: PiPackageInstallInput) => Promise<PiPackageInstallResult>
+  /** 移除一个 Pi 包 */
+  removePiPackage: (input: PiPackageRemoveInput) => Promise<PiPackageRemoveResult>
   // ===== 开放 API（本地兼容网关 + 本地密钥）=====
   /** 查询本地开放 API 网关状态（不含任何密钥） */
   getOpenApiStatus: () => Promise<OpenApiServerStatus>
@@ -3590,6 +3600,10 @@ const electronAPI: ElectronAPI = {
   listEnterpriseSkills: (workspaceSlug?: string) => ipcRenderer.invoke(ENTERPRISE_SKILLS_IPC_CHANNELS.LIST, workspaceSlug),
   previewEnterpriseSkill: (id: string) => ipcRenderer.invoke(ENTERPRISE_SKILLS_IPC_CHANNELS.PREVIEW, id),
   installEnterpriseSkill: (input: EnterpriseSkillInstallInput) => ipcRenderer.invoke(ENTERPRISE_SKILLS_IPC_CHANNELS.INSTALL, input),
+  // ===== Pi 包管理（批 E · 对接 pi install/list/remove）=====
+  listPiPackages: (cwd?: string) => ipcRenderer.invoke(PI_PACKAGE_IPC_CHANNELS.LIST, cwd),
+  installPiPackage: (input: PiPackageInstallInput) => ipcRenderer.invoke(PI_PACKAGE_IPC_CHANNELS.INSTALL, input),
+  removePiPackage: (input: PiPackageRemoveInput) => ipcRenderer.invoke(PI_PACKAGE_IPC_CHANNELS.REMOVE, input),
   // ===== 开放 API（本地兼容网关 + 本地密钥）=====
   getOpenApiStatus: () => ipcRenderer.invoke(OPEN_API_IPC_CHANNELS.GET_STATUS),
   setOpenApiEnabled: (enabled: boolean) => ipcRenderer.invoke(OPEN_API_IPC_CHANNELS.SET_ENABLED, enabled),

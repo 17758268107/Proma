@@ -16,6 +16,10 @@ import { USER_PROFILE_IPC_CHANNELS, SETTINGS_IPC_CHANNELS, SCRATCH_PAD_IPC_CHANN
 import { ENTERPRISE_SKILLS_IPC_CHANNELS } from '../types'
 import type { EnterpriseSkillInstallInput } from '../types'
 import { installEnterpriseSkill, listEnterpriseSkills, previewEnterpriseSkill } from './lib/enterprise-skill-service'
+// Pi 包管理（批 E）：对接 Pi CLI 的 install/list/remove 包管理能力
+import { PI_PACKAGE_IPC_CHANNELS } from '../types'
+import type { PiPackageInstallInput, PiPackageRemoveInput } from '../types'
+import { installPiPackage, listPiPackages, removePiPackage } from './lib/pi-package-service'
 import type {
   QuickTaskSubmitInput,
   ImageGenSettings,
@@ -7008,6 +7012,35 @@ export function registerIpcHandlers(): void {
       projectPath: typeof raw.projectPath === 'string' ? raw.projectPath : undefined,
     }
     return await installEnterpriseSkill(installInput)
+  })
+
+  // ===== Pi 包管理（批 E · 对接 pi install/list/remove）=====
+  ipcMain.handle(PI_PACKAGE_IPC_CHANNELS.LIST, async (_, cwd?: unknown) => {
+    return listPiPackages(typeof cwd === 'string' ? cwd : undefined)
+  })
+
+  ipcMain.handle(PI_PACKAGE_IPC_CHANNELS.INSTALL, async (_, input: unknown) => {
+    if (!input || typeof input !== 'object') throw new Error('Pi 包安装参数非法')
+    const raw = input as Record<string, unknown>
+    if (typeof raw.source !== 'string') throw new Error('Pi 包安装参数非法：缺少 source')
+    const installInput: PiPackageInstallInput = {
+      source: raw.source,
+      scope: raw.scope === 'project' ? 'project' : 'user',
+      cwd: typeof raw.cwd === 'string' ? raw.cwd : undefined,
+    }
+    return await installPiPackage(installInput)
+  })
+
+  ipcMain.handle(PI_PACKAGE_IPC_CHANNELS.REMOVE, async (_, input: unknown) => {
+    if (!input || typeof input !== 'object') throw new Error('Pi 包移除参数非法')
+    const raw = input as Record<string, unknown>
+    if (typeof raw.source !== 'string') throw new Error('Pi 包移除参数非法：缺少 source')
+    const removeInput: PiPackageRemoveInput = {
+      source: raw.source,
+      scope: raw.scope === 'project' ? 'project' : 'user',
+      cwd: typeof raw.cwd === 'string' ? raw.cwd : undefined,
+    }
+    return await removePiPackage(removeInput)
   })
 
   // ===== 开放 API（本地兼容网关 + 本地密钥）=====

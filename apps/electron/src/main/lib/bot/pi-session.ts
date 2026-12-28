@@ -26,6 +26,7 @@
 
 import { lstatSync, mkdirSync, openSync, closeSync, fstatSync, readSync, readdirSync, rmSync, constants as fsConstants } from 'node:fs'
 import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { calculatePiAutoCompactionReserveTokens } from '@proma/shared'
 import { supportsPiNativeImageInput } from '../adapters/pi-model-registry'
 import {
@@ -46,6 +47,7 @@ import {
 } from './bot-turn-constants'
 import { DELEGATE_MARKER, delegationText, readDelegation } from './peer-delegation'
 import { installModelImages, isRequestTooLarge } from './bot-model-images'
+import { openBotCheckpoint, type BotCheckpoint } from './pi-durable-checkpoint'
 
 /** Pi SDK 命名空间（动态 import，形状按本地 pi-agent-adapter 的用法放宽为 any）。 */
 export type PiSdk = any
@@ -153,6 +155,8 @@ export interface BotPiSession {
   appendInterimReply?: (text: string, callId?: string) => boolean
   appendPeerReceipt?: (text: string) => void
   compactMainIfIdle?: (idle: AbortSignal, assertCurrent: () => void, files: () => any[]) => Promise<void>
+  /** 扫描未完成（进程死亡可能中断）的回合，用于恢复判定。 */
+  readInterruptedTurns?: () => Promise<Array<{ inputId: string; inputSummary: string; startedAt: number }>>
   dispose: () => void
 }
 
@@ -695,6 +699,18 @@ function installTurnContext(session: any, deps: PiSessionDeps): void {
   }
 }
 
+/** 从会话消息末尾提取最后一条 assistant 文本，用于 checkpoint 的回复摘要。 */
+function extractLastAssistantText(messages: PiMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]
+    if (message?.role !== 'assistant') continue
+    const parts = Array.isArray(message.content) ? message.content : []
+    const texts = parts.filter((part: any) => part?.type === 'text' && typeof part.text === 'string').map((part: any) => part.text)
+    if (texts.length) return texts.join('\n')
+  }
+  return ''
+}
+
 // ── 会话包装（slice L686-884 wrapSession）────────────────────────────────────
 
 function wrapSession(
@@ -705,6 +721,7 @@ function wrapSession(
   onReplyText: ((text: string) => void) | undefined,
   remoteOrigin: PiSessionDeps['remoteOrigin'],
   fromWeixin: boolean | undefined,
+  checkpoint: BotCheckpoint | undefined,
 ): BotPiSession & { session: any; sessionManager: any } {
   const history = () => branchHistory(session.sessionManager)
   const queued: Array<{ id?: string }> = []
@@ -730,6 +747,9 @@ function wrapSession(
     async send(text, images, onAccepted, inputId) {
       assertActive()
       beginTurn?.(text)
+      // pi-durable checkpoint：回合开始落盘，进程死亡后可据此判定未完成回合。
+      const cpInputId = inputId ?? randomUUID()
+      await checkpoint?.beginTurn(cpInputId, text)
       const previousTransform = session.agent.transformContext
       const before = onAccepted ? history().length : 0
       let accepted = false
@@ -850,6 +870,14 @@ function wrapSession(
           confirm()
         }
       }
+      // pi-durable checkpoint：回合正常结束，标记完成（进程死亡时不会走到这里，
+      // 该回合会以 in_progress 留在 storage 中，供重启后 readInterruptedTurns 判定）。
+      try {
+        const replyText = extractLastAssistantText(session.messages)
+        await checkpoint?.completeTurn(cpInputId, replyText)
+      } catch (error) {
+        console.warn('[bot] 回合 checkpoint 收尾失败，不影响会话结果：', error)
+      }
       if (onAccepted && !accepted) throw new Error('消息未写入会话，请重试。')
     },
     async steer(text, inputId) {
@@ -892,6 +920,11 @@ function wrapSession(
         return [{ name: message.toolName, failed, action: actions.get(message.toolCallId) }]
       })
     },
+    async readInterruptedTurns() {
+      if (!checkpoint) return []
+      const interrupted = await checkpoint.readInterruptedTurns()
+      return interrupted.map((t) => ({ inputId: t.inputId, inputSummary: t.inputSummary, startedAt: t.startedAt }))
+    },
     dispose() {
       signal?.removeEventListener('abort', abortOnSessionChange)
       abortOnSessionChange()
@@ -900,6 +933,10 @@ function wrapSession(
       } catch {
         // dispose 失败不影响上层收尾
       }
+      // pi-durable checkpoint 收尾：异步关闭 storage，不阻塞 dispose。
+      void checkpoint?.close().catch((error) => {
+        console.warn('[bot] checkpoint 关闭失败：', error)
+      })
     },
   }
 }
@@ -1005,6 +1042,16 @@ export async function openPiSession(deps: PiSessionDeps): Promise<BotPiSession> 
     : undefined
 
   installTurnContext(session, deps)
+
+  // pi-durable checkpoint：为 Bot 会话叠加一层持久化回合记录，进程死亡后可据此判定未完成回合。
+  // 打开失败不阻塞会话启动（checkpoint 是增强能力，非关键路径）。
+  let checkpoint: BotCheckpoint | undefined
+  try {
+    checkpoint = await openBotCheckpoint({ sessionDir: deps.sessionDir })
+  } catch (error) {
+    console.warn('[bot] pi-durable checkpoint 初始化失败，回合落盘不可用：', error)
+  }
+
   const wrapped = wrapSession(
     session,
     assertActive,
@@ -1013,6 +1060,7 @@ export async function openPiSession(deps: PiSessionDeps): Promise<BotPiSession> 
     deps.onReplyText,
     deps.remoteOrigin,
     deps.fromWeixin,
+    checkpoint,
   )
 
   // 主会话的两类"只展示"消息：中间回复（reply_user 提前说的话）与对等 Bot 创建回执。
