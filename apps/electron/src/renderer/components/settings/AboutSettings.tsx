@@ -37,9 +37,6 @@ function UpdateCard(): React.ReactElement | null {
   const [showReleaseNotes, setShowReleaseNotes] = React.useState(false)
   const [release, setRelease] = React.useState<import('@proma/shared').GitHubRelease | null>(null)
 
-  // updater 不可用时不渲染
-  if (!available) return null
-
   const handleCheck = async (): Promise<void> => {
     setChecking(true)
     try {
@@ -82,6 +79,9 @@ function UpdateCard(): React.ReactElement | null {
         })
     }
   }, [status.status, status.version, release])
+
+  // updater 不可用时不渲染（放在所有 Hook 之后，保持 Hook 调用顺序稳定）
+  if (!available) return null
 
   const isChecking = checking || status.status === 'checking' || status.status === 'downloading'
   const hasReleaseNotes = status.releaseNotes || release?.body

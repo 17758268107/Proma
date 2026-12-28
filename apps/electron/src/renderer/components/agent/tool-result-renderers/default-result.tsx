@@ -30,6 +30,9 @@ function tryParseKeyValue(text: string): Array<{ key: string; value: string }> |
 }
 
 export function DefaultResultRenderer({ result, isError }: DefaultResultRendererProps): React.ReactElement {
+  // Hook 必须在 isError 提前 return 之前调用，避免状态翻转时 Hook 数量变化触发 React #300/#310
+  const keyValues = React.useMemo(() => tryParseKeyValue(result), [result])
+
   if (isError) {
     return (
       <pre className="rounded-md p-3 text-[12px] font-mono text-destructive/80 bg-destructive/5 whitespace-pre-wrap break-all overflow-x-auto">
@@ -37,8 +40,6 @@ export function DefaultResultRenderer({ result, isError }: DefaultResultRenderer
       </pre>
     )
   }
-
-  const keyValues = React.useMemo(() => tryParseKeyValue(result), [result])
 
   // Key-Value 表格
   if (keyValues && keyValues.length > 0) {

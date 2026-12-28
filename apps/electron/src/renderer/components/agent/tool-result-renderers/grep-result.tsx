@@ -76,33 +76,13 @@ function highlightPattern(text: string, pattern: string): React.ReactNode {
 export function GrepResultRenderer({ result, isError, input }: GrepResultRendererProps): React.ReactElement {
   const pattern = typeof input.pattern === 'string' ? input.pattern : ''
 
-  if (isError) {
-    return (
-      <pre className="rounded-md p-3 text-[12px] font-mono text-destructive/80 bg-destructive/5 whitespace-pre-wrap break-all overflow-x-auto">
-        {result}
-      </pre>
-    )
-  }
-
+  // 所有 Hook 必须先于 isError / !groups 等提前 return 调用，保持 Hook 数量恒定
   const groups = React.useMemo(() => parseGrepOutput(result), [result])
 
-  // 无法解析时 fallback 到纯文本
-  if (!groups) {
-    return (
-      <CollapsibleResult
-        content={result}
-        renderContent={(text) => (
-          <pre className="rounded-md p-3 text-[12px] font-mono text-foreground/60 bg-muted/30 whitespace-pre-wrap break-all overflow-x-auto">
-            {text}
-          </pre>
-        )}
-      />
-    )
-  }
-
-  const totalMatches = groups.reduce((sum, g) => sum + g.matches.length, 0)
+  const totalMatches = groups ? groups.reduce((sum, g) => sum + g.matches.length, 0) : 0
 
   const renderGroups = React.useCallback((text: string): React.ReactNode => {
+    if (!groups) return null
     // 根据 text 长度决定显示多少（CollapsibleResult 会截断）
     const visibleLines = text.split('\n').length
 
@@ -139,6 +119,28 @@ export function GrepResultRenderer({ result, isError, input }: GrepResultRendere
       </div>
     )
   }, [groups, pattern, totalMatches])
+
+  if (isError) {
+    return (
+      <pre className="rounded-md p-3 text-[12px] font-mono text-destructive/80 bg-destructive/5 whitespace-pre-wrap break-all overflow-x-auto">
+        {result}
+      </pre>
+    )
+  }
+
+  // 无法解析时 fallback 到纯文本
+  if (!groups) {
+    return (
+      <CollapsibleResult
+        content={result}
+        renderContent={(text) => (
+          <pre className="rounded-md p-3 text-[12px] font-mono text-foreground/60 bg-muted/30 whitespace-pre-wrap break-all overflow-x-auto">
+            {text}
+          </pre>
+        )}
+      />
+    )
+  }
 
   return (
     <CollapsibleResult

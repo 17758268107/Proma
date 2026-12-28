@@ -24,6 +24,14 @@ export function TabContent({ tabId }: TabContentProps): React.ReactElement {
   const bots = useAtomValue(botsAtom)
   const tab = tabs.find((t) => t.id === tabId)
 
+  // [FLASH-DEBUG] 监控 tab 查找失败（说明 tabId 指向了不存在的标签）
+  // 注意：所有 Hook 必须在任何提前 return 之前调用，否则切换普通标签/Bot 标签时 Hook 数量变化会触发 React #300/#310。
+  React.useEffect(() => {
+    if (!tab) {
+      console.warn(`[FLASH-DEBUG] TabContent: tab not found for tabId="${tabId}"`, { tabIds: tabs.map(t => t.id) })
+    }
+  }, [tab, tabId, tabs])
+
   // Bot 标签（sessionId = 引擎 Bot ID）：对话走三层引擎，渲染 BotConversation。
   const bot = bots.find((entry) => entry.id === tab?.sessionId)
   if (tab && bot) {
@@ -33,13 +41,6 @@ export function TabContent({ tabId }: TabContentProps): React.ReactElement {
       </TabErrorBoundary>
     )
   }
-
-  // [FLASH-DEBUG] 监控 tab 查找失败（说明 tabId 指向了不存在的标签）
-  React.useEffect(() => {
-    if (!tab) {
-      console.warn(`[FLASH-DEBUG] TabContent: tab not found for tabId="${tabId}"`, { tabIds: tabs.map(t => t.id) })
-    }
-  }, [tab, tabId, tabs])
 
   if (!tab) {
     return (

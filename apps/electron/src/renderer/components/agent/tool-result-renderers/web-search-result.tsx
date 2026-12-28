@@ -60,6 +60,9 @@ function parseSearchResults(text: string): SearchResult[] | null {
 }
 
 export function WebSearchResultRenderer({ result, isError }: WebSearchResultRendererProps): React.ReactElement {
+  // Hook 必须在 isError 提前 return 之前调用，保持 Hook 调用顺序稳定
+  const searchResults = React.useMemo(() => parseSearchResults(result), [result])
+
   if (isError) {
     return (
       <pre className="rounded-md p-3 text-[12px] font-mono text-destructive/80 bg-destructive/5 whitespace-pre-wrap break-all overflow-x-auto">
@@ -67,8 +70,6 @@ export function WebSearchResultRenderer({ result, isError }: WebSearchResultRend
       </pre>
     )
   }
-
-  const searchResults = React.useMemo(() => parseSearchResults(result), [result])
 
   // 无法解析为搜索结果时 fallback
   if (!searchResults) {
