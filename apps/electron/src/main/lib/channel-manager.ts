@@ -22,6 +22,7 @@ import type {
   ChannelPlanQuotaWindow,
   CodexOAuthCredentials,
   GithubCopilotOAuthCredentials,
+  GoogleAiUltraOAuthCredentials,
   XaiOAuthCredentials,
   FetchModelsInput,
   FetchModelsResult,
@@ -40,15 +41,19 @@ import {
   parseXaiCredentials,
   serializeXaiCredentials,
   isXaiCredentialExpired,
+  parseGoogleAiUltraCredentials,
+  serializeGoogleAiUltraCredentials,
+  isGoogleAiUltraCredentialExpired,
 } from '@proma/shared'
 import { refreshCodexOAuth } from './codex-oauth-service'
 import { refreshGithubCopilotOAuth } from './github-copilot-oauth-service'
 import { refreshXaiOAuth } from './xai-oauth-service'
+import { refreshGoogleAiUltraOAuth } from './google-ai-ultra-oauth-service'
 import { refreshXaiOAuthCredentialsSerial, rememberXaiOAuthCredentials } from './xai-oauth-credentials'
 import { parseCodexPlanQuotaResponse } from './codex-plan-quota'
 import { parseKimiPlanQuotaWindows } from './kimi-plan-quota'
 import { queryGithubCopilotPlanQuota } from './github-copilot-plan-quota'
-import { listCodexModels, listGithubCopilotModels, listXaiModels } from './adapters/pi-model-registry'
+import { listCodexModels, listGithubCopilotModels, listGoogleAiUltraModels, listXaiModels } from './adapters/pi-model-registry'
 import { getFetchFn } from './proxy-fetch'
 import { getEffectiveProxyUrl } from './proxy-settings-service'
 import {
@@ -882,6 +887,35 @@ export async function resolveXaiAccessToken(channelId: string): Promise<string> 
   return (await resolveXaiOAuthCredentials(channelId)).access
 }
 
+/** 保存 Pi 或 Proma 刷新后的完整 Google AI Ultra OAuth 凭据。 */
+export function persistGoogleAiUltraOAuthCredentials(channelId: string, credentials: GoogleAiUltraOAuthCredentials): void {
+  const channel = getChannelById(channelId)
+  if (!channel || channel.provider !== 'google-ai-ultra') {
+    throw new Error(`Google AI Ultra 渠道不存在或类型不匹配: ${channelId}`)
+  }
+  updateChannel(channelId, { apiKey: serializeGoogleAiUltraCredentials(credentials) })
+}
+
+/** 解析 Google AI Ultra 凭据，按 expiry 刷新并回写加密渠道存储。 */
+export async function resolveGoogleAiUltraOAuthCredentials(channelId: string): Promise<GoogleAiUltraOAuthCredentials> {
+  const config = readConfig()
+  const channel = config.channels.find((c) => c.id === channelId)
+  if (!channel || channel.provider !== 'google-ai-ultra') {
+    throw new Error('Google AI Ultra 订阅渠道不存在或类型不匹配')
+  }
+  const credentials = parseGoogleAiUltraCredentials(decryptKey(channel.apiKey))
+  if (!credentials) throw new Error('Google AI Ultra 登录凭据无效或缺失，请重新登录')
+  if (!isGoogleAiUltraCredentialExpired(credentials)) return credentials
+
+  const refreshed = await refreshGoogleAiUltraOAuth(credentials)
+  persistGoogleAiUltraOAuthCredentials(channelId, refreshed)
+  return refreshed
+}
+
+export async function resolveGoogleAiUltraAccessToken(channelId: string): Promise<string> {
+  return (await resolveGoogleAiUltraOAuthCredentials(channelId)).access
+}
+
 /**
  * 解析渠道运行时实际使用的认证 token。
  *
@@ -897,6 +931,7 @@ export async function resolveChannelRuntimeApiKey(channelId: string): Promise<st
   if (channel.provider === 'openai-codex') return resolveCodexAccessToken(channelId)
   if (channel.provider === 'github-copilot') return (await resolveGithubCopilotOAuthCredentials(channelId)).access
   if (channel.provider === 'xai') return resolveXaiAccessToken(channelId)
+  if (channel.provider === 'google-ai-ultra') return resolveGoogleAiUltraAccessToken(channelId)
   return decryptApiKey(channelId)
 }
 
@@ -919,6 +954,8 @@ export async function testChannel(channelId: string): Promise<ChannelTestResult>
 
   try {
     switch (provider) {
+      case 'google-ai-ultra':
+        return { success: false, message: 'Google AI Ultra 为订阅 OAuth 渠道，请点击「拉取模型」验证模型列表并在 Agent 对话中使用。' }
       case 'anthropic':
       case 'anthropic-compatible':
       case 'deepseek':
@@ -987,8 +1024,7 @@ export async function testChannel(channelId: string): Promise<ChannelTestResult>
       case 'google':
         return await testGoogle(channel.baseUrl, apiKey, proxyUrl)
       default:
-        return { success: false, message: `不支持的供应商: ${provider}。你可能过去使用的是 Proma 商业版，请重新下载商业版覆盖安装，当前版本为开源版本。` }
-    }
+        return { success: false, message: `不支持的供应商: ${provider}。你可能过去使用的是 Proma 商业版，请重新下载商业版覆盖安装，当前版本为开源版本。` }    }
   } catch (error) {
     return normalizeRequestError(error)
   }
@@ -1835,6 +1871,8 @@ export async function testChannelDirect(input: ChannelDirectTestInput): Promise<
 
   try {
     switch (provider) {
+      case 'google-ai-ultra':
+        return { success: false, message: 'Google AI Ultra 为订阅 OAuth 渠道，请点击「拉取模型」验证模型列表并在 Agent 对话中使用。' }
       case 'anthropic':
       case 'anthropic-compatible':
       case 'deepseek':
@@ -1939,6 +1977,7 @@ export async function fetchModels(input: FetchModelsInput): Promise<FetchModelsR
       case 'qwen-token-plan':
       case 'openai-codex':
       case 'github-copilot':
+      case 'google-ai-ultra':
       case 'xai':
         if (provider === 'openai-codex') {
           const credentials = parseCodexCredentials(input.apiKey)
@@ -1973,6 +2012,17 @@ export async function fetchModels(input: FetchModelsInput): Promise<FetchModelsR
             message: `已加载 ${xaiModels.length} 个 xAI（Grok）模型`,
             models: sortChannelModelsByCatalog(
               xaiModels.map((m) => ({ id: m.id, name: m.name, enabled: true, source: 'fetched' as const })),
+              provider,
+            ),
+          }
+        }
+        if (provider === 'google-ai-ultra') {
+          const googleModels = await listGoogleAiUltraModels()
+          return {
+            success: true,
+            message: `已加载 ${googleModels.length} 个 Google AI Ultra 模型`,
+            models: sortChannelModelsByCatalog(
+              googleModels.map((m) => ({ id: m.id, name: m.name, enabled: true, source: 'fetched' as const })),
               provider,
             ),
           }

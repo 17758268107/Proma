@@ -15,6 +15,7 @@ import type {
   AgentProviderAdapter,
   CodexOAuthCredentials,
   GithubCopilotOAuthCredentials,
+  GoogleAiUltraOAuthCredentials,
   XaiOAuthCredentials,
   AgentQueryInput,
   JsonSchemaOutputFormat,
@@ -208,6 +209,12 @@ export interface PiAgentQueryOptions extends AgentQueryInput {
   xaiOAuthCredentials?: XaiOAuthCredentials
   /** Pi 运行中刷新 xAI OAuth 后，将新凭据回写到 Proma 渠道存储。 */
   onXaiOAuthCredentialsRefreshed?: (credentials: XaiOAuthCredentials) => void | Promise<void>
+  /** Google AI Ultra OAuth 凭据（含 DPoP 密钥对），不读取 ~/.pi。 */
+  googleAiUltraOAuthCredentials?: GoogleAiUltraOAuthCredentials
+  /** Pi 运行中刷新 Google AI Ultra OAuth 后，将新凭据回写到 Proma 渠道存储。 */
+  onGoogleAiUltraOAuthCredentialsRefreshed?: (credentials: GoogleAiUltraOAuthCredentials) => void | Promise<void>
+  /** Google AI Ultra provider 构造所需的 Google OAuth Desktop client（Google 要求各应用自行注册）。 */
+  googleAiUltraClient?: { clientId: string; clientSecret: string }
   /** 会话级 OpenAI（Codex OAuth / Responses API）思考深度。 */
   openAIThinkingLevel?: AgentThinkingLevel
 }

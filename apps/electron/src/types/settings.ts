@@ -485,6 +485,8 @@ export interface AppSettings {
   themeStyle?: ThemeStyle
   /** Agent 默认渠道 ID（由当前 Agent Core 解释） — 当前选中的渠道 */
   agentChannelId?: string
+  /** Google AI Ultra 订阅登录使用的 Google OAuth Desktop 客户端凭据（用户在 Google Cloud 自行注册） */
+  googleAiUltraOAuth?: { clientId: string; clientSecret: string }
   /** Agent 默认模型 ID */
   agentModelId?: string
   /** Agent 当前工作区 ID */

@@ -240,7 +240,8 @@ import { loginCodexOAuth, cancelCodexOAuthLogin } from './lib/codex-oauth-servic
 import { loginGithubCopilotOAuth, cancelGithubCopilotOAuthLogin } from './lib/github-copilot-oauth-service'
 import { loginXaiOAuth, cancelXaiOAuthLogin } from './lib/xai-oauth-service'
 import { resolvePiReasoningCapability } from './lib/adapters/pi-model-registry'
-import { serializeCodexCredentials, serializeGithubCopilotCredentials, serializeXaiCredentials } from '@proma/shared'
+import { serializeCodexCredentials, serializeGithubCopilotCredentials, serializeGoogleAiUltraCredentials, serializeXaiCredentials } from '@proma/shared'
+import { loginGoogleAiUltraOAuth, cancelGoogleAiUltraOAuthLogin, resolveGoogleAiUltraClientConfig } from './lib/google-ai-ultra-oauth-service'
 import type { CodexOAuthDeviceCode, CodexOAuthLoginMethod, GithubCopilotOAuthDeviceCode, XaiOAuthDeviceCode, HistoryChatHandoffResult } from '@proma/shared'
 import type { ComputerUseMovePayload, ComputerUseStatusSnapshot } from '@proma/shared'
 import {
@@ -2071,6 +2072,36 @@ export function registerIpcHandlers(): void {
     async (): Promise<void> => {
       cancelXaiOAuthLogin()
     }
+  )
+
+  ipcMain.handle(
+    CHANNEL_IPC_CHANNELS.GOOGLE_AI_ULTRA_OAUTH_LOGIN,
+    async (event, payload?: { clientId?: string; clientSecret?: string }): Promise<import('@proma/shared').GoogleAiUltraOAuthLoginResult> => {
+      try {
+        const saved = resolveGoogleAiUltraClientConfig()
+        const clientId = payload?.clientId?.trim() || saved?.clientId || ''
+        const clientSecret = payload?.clientSecret?.trim() || saved?.clientSecret || ''
+        if (!clientId || !clientSecret) {
+          return { success: false, message: '请填写 Google OAuth Desktop 客户端的 Client ID 与 Client Secret（Google 要求各应用自行注册）' }
+        }
+        updateSettings({ googleAiUltraOAuth: { clientId, clientSecret } })
+        const credentials = await loginGoogleAiUltraOAuth(
+          { clientId, clientSecret },
+          BrowserWindow.fromWebContents(event.sender) ?? undefined,
+        )
+        if (!credentials) return { success: false, message: '登录已取消' }
+        return { success: true, credentials: serializeGoogleAiUltraCredentials(credentials) }
+      } catch (error) {
+        return { success: false, message: error instanceof Error ? error.message : String(error) }
+      }
+    },
+  )
+
+  ipcMain.handle(
+    CHANNEL_IPC_CHANNELS.GOOGLE_AI_ULTRA_OAUTH_CANCEL,
+    async (): Promise<void> => {
+      cancelGoogleAiUltraOAuthLogin()
+    },
   )
 
   // ===== 对话管理相关 =====

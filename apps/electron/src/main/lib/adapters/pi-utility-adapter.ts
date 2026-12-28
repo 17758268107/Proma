@@ -242,6 +242,10 @@ export class PiUtilityAdapter {
       await pending.input.onXaiOAuthCredentialsRefreshed?.(payload?.credentials as never)
       return { accepted: true }
     }
+    if (request.method === AGENT_RUNTIME_METHODS.CAPABILITY_GOOGLE_AI_ULTRA_OAUTH_REFRESHED) {
+      await pending.input.onGoogleAiUltraOAuthCredentialsRefreshed?.(payload?.credentials as never)
+      return { accepted: true }
+    }
 
     throw new Error(`Unsupported Agent runtime request: ${request.method}`)
   }
@@ -333,6 +337,7 @@ function serializeQueryInput(input: PiAgentQueryOptions): Record<string, unknown
     onCodexOAuthCredentialsRefreshed: _onCodexOAuthCredentialsRefreshed,
     onGithubCopilotOAuthCredentialsRefreshed: _onGithubCopilotOAuthCredentialsRefreshed,
     onXaiOAuthCredentialsRefreshed: _onXaiOAuthCredentialsRefreshed,
+    onGoogleAiUltraOAuthCredentialsRefreshed: _onGoogleAiUltraOAuthCredentialsRefreshed,
     ...serializable
   } = input
   const serializeTool = (tool: PiAgentQueryOptions['customTools'] extends (infer T)[] | undefined ? T : never): Record<string, unknown> => {

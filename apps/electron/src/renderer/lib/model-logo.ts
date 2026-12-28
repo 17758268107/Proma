@@ -275,6 +275,7 @@ const PROVIDER_LOGO_MAP: Record<ProviderType | LegacyProviderKey, string> = {
   'openai-codex': OpenAILogo,
   'github-copilot': GitHubLogo,
   xai: GrokLogo,
+  'google-ai-ultra': GeminiLogo,
   custom: DefaultLogo,
 }
 

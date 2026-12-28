@@ -198,6 +198,10 @@ function handleQueryStart(request: RuntimeRequest): void {
       AGENT_RUNTIME_METHODS.CAPABILITY_XAI_OAUTH_REFRESHED,
       { queryId, sessionId, credentials },
     ),
+    onGoogleAiUltraOAuthCredentialsRefreshed: (credentials: unknown) => requestParent(
+      AGENT_RUNTIME_METHODS.CAPABILITY_GOOGLE_AI_ULTRA_OAUTH_REFRESHED,
+      { queryId, sessionId, credentials },
+    ),
   }
   ;(utilityInput as Record<string, unknown>).customTools = createProxyCustomTools(active, queryInput.customTools)
   // 0.25.62：MCP 工具经 workspaceMcpTools 单独代理回主进程执行。

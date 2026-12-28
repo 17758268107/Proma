@@ -423,6 +423,12 @@ export interface ElectronAPI {
   /** 取消进行中的 xAI OAuth 登录 */
   xaiOAuthCancel: () => Promise<void>
 
+  /** 发起 Google AI Ultra 订阅 OAuth 登录 */
+  googleAiUltraOAuthLogin: (payload?: { clientId?: string; clientSecret?: string }) => Promise<import('@proma/shared').GoogleAiUltraOAuthLoginResult>
+
+  /** 取消进行中的 Google AI Ultra OAuth 登录 */
+  googleAiUltraOAuthCancel: () => Promise<void>
+
   /** 订阅登录期间，接收 xAI device code 与授权链接。返回取消订阅函数。 */
   onXaiOAuthDeviceCode: (callback: (deviceCode: XaiOAuthDeviceCode) => void) => () => void
 
@@ -1870,6 +1876,14 @@ const electronAPI: ElectronAPI = {
 
   xaiOAuthCancel: () => {
     return ipcRenderer.invoke(CHANNEL_IPC_CHANNELS.XAI_OAUTH_CANCEL)
+  },
+
+  googleAiUltraOAuthLogin: (payload?: { clientId?: string; clientSecret?: string }) => {
+    return ipcRenderer.invoke(CHANNEL_IPC_CHANNELS.GOOGLE_AI_ULTRA_OAUTH_LOGIN, payload)
+  },
+
+  googleAiUltraOAuthCancel: () => {
+    return ipcRenderer.invoke(CHANNEL_IPC_CHANNELS.GOOGLE_AI_ULTRA_OAUTH_CANCEL)
   },
 
   onXaiOAuthDeviceCode: (callback: (deviceCode: XaiOAuthDeviceCode) => void) => {

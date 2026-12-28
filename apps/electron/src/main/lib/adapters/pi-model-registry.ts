@@ -23,6 +23,7 @@ import {
   resolveVolcengineContextWindow,
   type CodexOAuthCredentials,
   type GithubCopilotOAuthCredentials,
+  type GoogleAiUltraOAuthCredentials,
   type XaiOAuthCredentials,
   type ReasoningCapability,
   type ReasoningTransport,
@@ -192,6 +193,97 @@ export interface GithubCopilotModelInput {
   model?: string
   githubCopilotOAuthCredentials?: GithubCopilotOAuthCredentials
   onGithubCopilotOAuthCredentialsRefreshed?: (credentials: GithubCopilotOAuthCredentials) => void | Promise<void>
+}
+
+/** Pi 内置 Google AI Ultra provider 所需的最小模型与 OAuth 输入。 */
+export interface GoogleAiUltraModelInput {
+  model?: string
+  googleAiUltraOAuthCredentials?: GoogleAiUltraOAuthCredentials
+  googleAiUltraClient?: { clientId: string; clientSecret: string }
+  onGoogleAiUltraOAuthCredentialsRefreshed?: (credentials: GoogleAiUltraOAuthCredentials) => void | Promise<void>
+}
+
+type GoogleAiUltraRuntimeCredential = {
+  type: 'oauth'
+  access: string
+  refresh: string
+  expires: number
+  dpopKey?: Record<string, string>
+  dpopNonce?: string
+}
+
+function toGoogleAiUltraRuntimeCredential(c: GoogleAiUltraOAuthCredentials): GoogleAiUltraRuntimeCredential {
+  return {
+    type: 'oauth',
+    access: c.access,
+    refresh: c.refresh,
+    expires: c.expires,
+    ...(c.dpopKey ? { dpopKey: c.dpopKey } : {}),
+    ...(c.dpopNonce ? { dpopNonce: c.dpopNonce } : {}),
+  }
+}
+
+function toGoogleAiUltraSharedCredential(c: { access: string; refresh: string; expires: number; dpopKey?: unknown; dpopNonce?: unknown }): GoogleAiUltraOAuthCredentials {
+  return {
+    access: c.access,
+    refresh: c.refresh,
+    expires: c.expires,
+    ...(c.dpopKey && typeof c.dpopKey === 'object' ? { dpopKey: c.dpopKey as Record<string, string> } : {}),
+    ...(typeof c.dpopNonce === 'string' ? { dpopNonce: c.dpopNonce } : {}),
+  }
+}
+
+/**
+ * 把 Proma 的 Google AI Ultra OAuth 凭据封装成 Pi 的 CredentialStore。
+ *
+ * SDK 的 refreshStoredOAuthCredential 在 token 过期时会通过 modify() 调用 provider 自带的
+ * oauth.refresh（内部处理 DPoP nonce 与 clock skew 重试），这里只负责把刷新后的完整凭据
+ * （含 dpopKey / dpopNonce）持久化回 Proma 加密存储。
+ */
+export function createGoogleAiUltraRuntimeCredentialStore(
+  initial: GoogleAiUltraOAuthCredentials,
+  onRefreshed?: (credentials: GoogleAiUltraOAuthCredentials) => void | Promise<void>,
+) {
+  let credential: GoogleAiUltraRuntimeCredential | undefined = toGoogleAiUltraRuntimeCredential(initial)
+  let mutationQueue: Promise<unknown> = Promise.resolve()
+  const serialize = <T>(task: () => Promise<T>): Promise<T> => {
+    const next = mutationQueue.then(task, task)
+    mutationQueue = next.then(() => undefined, () => undefined)
+    return next
+  }
+
+  return {
+    async read(providerId: string): Promise<GoogleAiUltraRuntimeCredential | undefined> {
+      return providerId === 'google-ai-ultra' ? credential : undefined
+    },
+    async list(): Promise<readonly { providerId: string; type: 'oauth' }[]> {
+      return credential ? [{ providerId: 'google-ai-ultra', type: 'oauth' }] : []
+    },
+    async modify(
+      providerId: string,
+      fn: (current: GoogleAiUltraRuntimeCredential | undefined) => Promise<GoogleAiUltraRuntimeCredential | undefined>,
+    ): Promise<GoogleAiUltraRuntimeCredential | undefined> {
+      return serialize(async () => {
+        if (providerId !== 'google-ai-ultra' || !credential) return undefined
+        const previous = credential
+        const next = await fn(previous)
+        if (next?.type === 'oauth') {
+          credential = next
+          if (
+            previous.access !== next.access
+            || previous.refresh !== next.refresh
+            || previous.expires !== next.expires
+          ) {
+            await onRefreshed?.(toGoogleAiUltraSharedCredential(next))
+          }
+        }
+        return next
+      })
+    },
+    async delete(providerId: string): Promise<void> {
+      if (providerId === 'google-ai-ultra') credential = undefined
+    },
+  }
 }
 
 function createCodexRuntimeCredentialStore(
@@ -963,6 +1055,49 @@ export async function listXaiModels(): Promise<{ id: string; name: string }[]> {
   return (await getXaiCatalogModels()).map((m) => ({ id: m.id, name: m.name }))
 }
 
+async function getGoogleAiUltraCatalogModels(): Promise<readonly PiCatalogModel[]> {
+  // 注意：pi-ai 1.12 的模型目录单独位于 google-ai-ultra.models 子路径，
+  // 且 GOOGLE_AI_ULTRA_MODELS 是以模型 id 为键的字典（googleAiUltraProvider 内部同样取 Object.values）。
+  const mod = await import('@earendil-works/pi-ai/providers/google-ai-ultra.models')
+  return Object.values(mod.GOOGLE_AI_ULTRA_MODELS) as PiCatalogModel[]
+}
+
+/** 列出 Pi SDK 内置的 Google AI Ultra 模型 ID，供订阅登录后拉取模型使用。 */
+export async function listGoogleAiUltraModels(): Promise<{ id: string; name: string }[]> {
+  return (await getGoogleAiUltraCatalogModels()).map((m) => ({ id: m.id, name: m.name ?? m.id }))
+}
+
+async function buildGoogleAiUltraModel(sdk: PiSdk, input: PiAgentQueryOptions) {
+  const { resolveGoogleAiUltraClientConfig } = await import('../google-ai-ultra-oauth-service')
+  const client = input.googleAiUltraClient ?? resolveGoogleAiUltraClientConfig()
+  if (!client?.clientId || !client?.clientSecret) {
+    throw new Error('Google AI Ultra 未配置 Google OAuth 客户端凭据（Client ID / Secret），请在设置或环境变量 GOOGLE_AI_ULTRA_CLIENT_ID 中配置')
+  }
+  if (!input.googleAiUltraOAuthCredentials) {
+    throw new Error('Google AI Ultra OAuth 凭据缺失，请在渠道设置中重新登录')
+  }
+  const { googleAiUltraProvider } = await import('@earendil-works/pi-ai/providers/google-ai-ultra')
+  const modelRuntime = await sdk.ModelRuntime.create({
+    credentials: createGoogleAiUltraRuntimeCredentialStore(
+      input.googleAiUltraOAuthCredentials,
+      input.onGoogleAiUltraOAuthCredentialsRefreshed,
+    ),
+    allowModelNetwork: false,
+  })
+  modelRuntime.registerNativeProvider(
+    googleAiUltraProvider(client) as unknown as Parameters<typeof modelRuntime.registerNativeProvider>[0],
+  )
+  const resolvedModelId = stripLegacyAgentSdkContextSuffix(input.model)
+  const catalog = await getGoogleAiUltraCatalogModels()
+  const model = (resolvedModelId ? modelRuntime.getModel('google-ai-ultra', resolvedModelId) : undefined)
+    ?? (resolvedModelId ? findCatalogModelById(catalog, resolvedModelId) : undefined)
+    ?? modelRuntime.getModels('google-ai-ultra')[0]
+  if (!model) {
+    throw new Error('未找到可用的 Google AI Ultra 模型，请在渠道设置中拉取并启用模型')
+  }
+  return { modelRuntime, model }
+}
+
 export async function getGithubCopilotCatalogModels(): Promise<PiCatalogModel[]> {
   const { getModels } = await loadPiAiCompat()
   return [...getModels('github-copilot')]
@@ -1014,6 +1149,9 @@ export async function buildModel(sdk: PiSdk, input: PiAgentQueryOptions) {
   }
   if (input.provider === 'xai') {
     return buildXaiModel(sdk, input)
+  }
+  if (input.provider === 'google-ai-ultra') {
+    return buildGoogleAiUltraModel(sdk, input)
   }
   if (input.provider === 'github-copilot') {
     return buildGithubCopilotModel(sdk, input)

@@ -19,7 +19,7 @@ import { homedir } from 'node:os'
 import { join, dirname } from 'node:path'
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { app } from 'electron'
-import type { AgentSendInput, AgentMessage, AgentGenerateTitleInput, AgentProviderAdapter, AgentSessionMeta, AgentActiveSessionSnapshot, CodexOAuthCredentials, GithubCopilotOAuthCredentials, XaiOAuthCredentials, TypedError, SDKMessage, SDKAssistantMessage, AgentStreamPayload, AgentAssistantDeltaPayload, RewindSessionResult, UndoRewindSessionResult, SkillActivation, HtmlPreviewFocusSnapshot } from '@proma/shared'
+import type { AgentSendInput, AgentMessage, AgentGenerateTitleInput, AgentProviderAdapter, AgentSessionMeta, AgentActiveSessionSnapshot, CodexOAuthCredentials, GithubCopilotOAuthCredentials, GoogleAiUltraOAuthCredentials, XaiOAuthCredentials, TypedError, SDKMessage, SDKAssistantMessage, AgentStreamPayload, AgentAssistantDeltaPayload, RewindSessionResult, UndoRewindSessionResult, SkillActivation, HtmlPreviewFocusSnapshot } from '@proma/shared'
 import {
   PROMA_DEFAULT_PERMISSION_MODE,
   THINKING_SIGNATURE_ERROR_CODE,
@@ -45,7 +45,8 @@ import { getActiveRunRejectionMessage, shouldPersistInitialUserMessage } from '.
 import { isSessionNotFoundError } from './error-patterns'
 import { AgentEventBus } from './agent-event-bus'
 import { isStaleActiveQueueError } from './agent-queue-routing'
-import { decryptApiKey, getChannelById, listChannels, persistCodexOAuthCredentials, persistGithubCopilotOAuthCredentials, persistXaiOAuthCredentials, resolveChannelRuntimeApiKey, resolveCodexOAuthCredentials, resolveGithubCopilotOAuthCredentials, resolveXaiOAuthCredentials } from './channel-manager'
+import { decryptApiKey, getChannelById, listChannels, persistCodexOAuthCredentials, persistGithubCopilotOAuthCredentials, persistGoogleAiUltraOAuthCredentials, persistXaiOAuthCredentials, resolveChannelRuntimeApiKey, resolveCodexOAuthCredentials, resolveGithubCopilotOAuthCredentials, resolveGoogleAiUltraOAuthCredentials, resolveXaiOAuthCredentials } from './channel-manager'
+import { resolveGoogleAiUltraClientConfig } from './google-ai-ultra-oauth-service'
 import { getAdapter } from '@proma/core'
 import pkg from '../../../package.json' with { type: 'json' }
 import { getFetchFn } from './proxy-fetch'
@@ -346,7 +347,7 @@ export class AgentOrchestrator {
       return null
     }
 
-    if (channel.provider === 'xai' || channel.provider === 'github-copilot') {
+    if (channel.provider === 'xai' || channel.provider === 'github-copilot' || channel.provider === 'google-ai-ultra') {
       // Subscription providers use Pi's provider-specific OAuth transport; title generation's
       // generic channel adapter only understands API keys, so retain a local deterministic title.
       return createFallbackTitle(userMessage)
@@ -876,6 +877,7 @@ export class AgentOrchestrator {
     let codexOAuthCredentials: CodexOAuthCredentials | undefined
     let githubCopilotOAuthCredentials: GithubCopilotOAuthCredentials | undefined
     let xaiOAuthCredentials: XaiOAuthCredentials | undefined
+    let googleAiUltraOAuthCredentials: GoogleAiUltraOAuthCredentials | undefined
     try {
       // 订阅 OAuth 渠道必须保留完整凭据给 Pi runtime，才能在执行中按真实 expires
       // 自动刷新；其余渠道只需解密 API Key。
@@ -888,19 +890,25 @@ export class AgentOrchestrator {
       } else if (channel.provider === 'xai') {
         xaiOAuthCredentials = await resolveXaiOAuthCredentials(channelId)
         apiKey = xaiOAuthCredentials.access
+      } else if (channel.provider === 'google-ai-ultra') {
+        googleAiUltraOAuthCredentials = await resolveGoogleAiUltraOAuthCredentials(channelId)
+        apiKey = googleAiUltraOAuthCredentials.access
       } else {
         apiKey = decryptApiKey(channelId)
       }
     } catch (err) {
-      if (channel.provider === 'openai-codex' || channel.provider === 'github-copilot' || channel.provider === 'xai') {
+      if (channel.provider === 'openai-codex' || channel.provider === 'github-copilot' || channel.provider === 'xai' || channel.provider === 'google-ai-ultra') {
         const isXai = channel.provider === 'xai'
+        const isGoogleAiUltra = channel.provider === 'google-ai-ultra'
         const isGithubCopilot = channel.provider === 'github-copilot'
         reportPreflightError({
           code: 'expired_oauth_token',
-          title: isXai ? 'xAI 登录已失效' : isGithubCopilot ? 'GitHub Copilot 登录已失效' : 'ChatGPT 登录已失效',
+          title: isXai ? 'xAI 登录已失效' : isGoogleAiUltra ? 'Google AI Ultra 登录已失效' : isGithubCopilot ? 'GitHub Copilot 登录已失效' : 'ChatGPT 登录已失效',
           message: isXai
             ? '无法刷新 xAI 登录凭据，登录可能已过期或被撤销。请在设置中重新登录 xAI。'
-            : isGithubCopilot
+            : isGoogleAiUltra
+              ? '无法刷新 Google AI Ultra 登录凭据，登录可能已过期或被撤销，或未配置 Google OAuth Client 凭据。请在设置中检查并重新登录。'
+              : isGithubCopilot
               ? '无法刷新 GitHub Copilot 登录凭据，登录可能已过期、被撤销或不再拥有 Copilot 订阅。请在设置中重新登录。'
               : '无法刷新 ChatGPT 登录凭据，登录可能已过期或被撤销。请在设置中重新登录 ChatGPT。',
           actions: [
@@ -1446,6 +1454,13 @@ export class AgentOrchestrator {
           xaiOAuthCredentials,
           onXaiOAuthCredentialsRefreshed: (credentials: XaiOAuthCredentials) => {
             persistXaiOAuthCredentials(channelId, credentials)
+          },
+        }),
+        ...(googleAiUltraOAuthCredentials && {
+          googleAiUltraOAuthCredentials,
+          googleAiUltraClient: resolveGoogleAiUltraClientConfig() ?? undefined,
+          onGoogleAiUltraOAuthCredentialsRefreshed: (credentials: GoogleAiUltraOAuthCredentials) => {
+            persistGoogleAiUltraOAuthCredentials(channelId, credentials)
           },
         }),
         ...((channel.provider === 'openai-codex' || channel.provider === 'xai' || channel.provider === 'openai-responses' || channel.provider === 'openai' || channel.provider === 'custom')

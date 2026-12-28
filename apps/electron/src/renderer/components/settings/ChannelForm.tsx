@@ -36,6 +36,7 @@ import {
   parseCodexCredentials,
   parseGithubCopilotCredentials,
   parseXaiCredentials,
+  parseGoogleAiUltraCredentials,
 } from '@proma/shared'
 import type {
   Channel,
@@ -242,11 +243,15 @@ export function ChannelForm({ channel, onSaved, onCancel }: ChannelFormProps): R
   const [githubCopilotEnterpriseUrl, setGithubCopilotEnterpriseUrl] = React.useState('')
   const [xaiLoggingIn, setXaiLoggingIn] = React.useState(false)
   const [xaiDeviceCode, setXaiDeviceCode] = React.useState<XaiOAuthDeviceCode | null>(null)
+  const [googleAiUltraLoggingIn, setGoogleAiUltraLoggingIn] = React.useState(false)
+  const [googleAiUltraClientId, setGoogleAiUltraClientId] = React.useState('')
+  const [googleAiUltraClientSecret, setGoogleAiUltraClientSecret] = React.useState('')
 
   const setChannelFormDirty = useSetAtom(channelFormDirtyAtom)
   const codexLoggingInRef = React.useRef(false)
   const githubCopilotLoggingInRef = React.useRef(false)
   const xaiLoggingInRef = React.useRef(false)
+  const googleAiUltraLoggingInRef = React.useRef(false)
 
   React.useEffect(() => {
     codexLoggingInRef.current = codexLoggingIn
@@ -277,6 +282,15 @@ export function ChannelForm({ channel, onSaved, onCancel }: ChannelFormProps): R
     if (codexLoggingInRef.current) void window.electronAPI.codexOAuthCancel()
     if (githubCopilotLoggingInRef.current) void window.electronAPI.githubCopilotOAuthCancel()
     if (xaiLoggingInRef.current) void window.electronAPI.xaiOAuthCancel()
+    if (googleAiUltraLoggingInRef.current) void window.electronAPI.googleAiUltraOAuthCancel()
+  }, [])
+
+  // 预填已保存的 Google OAuth client 配置（用户留空时后端也会从 settings/env 兜底）。
+  React.useEffect(() => {
+    window.electronAPI.getSettings().then((s) => {
+      if (s.googleAiUltraOAuth?.clientId) setGoogleAiUltraClientId(s.googleAiUltraOAuth.clientId)
+      if (s.googleAiUltraOAuth?.clientSecret) setGoogleAiUltraClientSecret(s.googleAiUltraOAuth.clientSecret)
+    }).catch(() => {})
   }, [])
 
   /** 编辑模式下加载明文 API Key */
@@ -302,12 +316,14 @@ export function ChannelForm({ channel, onSaved, onCancel }: ChannelFormProps): R
   const isCodexProvider = provider === 'openai-codex'
   const isGithubCopilotProvider = provider === 'github-copilot'
   const isXaiProvider = provider === 'xai'
-  const isSubscriptionProvider = isCodexProvider || isGithubCopilotProvider || isXaiProvider
+  const isGoogleAiUltraProvider = provider === 'google-ai-ultra'
+  const isSubscriptionProvider = isCodexProvider || isGithubCopilotProvider || isXaiProvider || isGoogleAiUltraProvider
   const effectiveApiKey = isZhipuTeamProvider ? buildZhipuTeamSecret(zhipuTeamSecret) : apiKey
   // 订阅渠道的 apiKey state 存的是登录后拿到的凭据 JSON；能解析出有效凭据即视为已登录。
   const codexCredentials = isCodexProvider ? parseCodexCredentials(apiKey) : null
   const githubCopilotCredentials = isGithubCopilotProvider ? parseGithubCopilotCredentials(apiKey) : null
   const xaiCredentials = isXaiProvider ? parseXaiCredentials(apiKey) : null
+  const googleAiUltraCredentials = isGoogleAiUltraProvider ? parseGoogleAiUltraCredentials(apiKey) : null
   const hasRequiredSecret = isZhipuTeamProvider
     ? Boolean(zhipuTeamSecret.apiKey.trim())
     : isCodexProvider
@@ -316,7 +332,9 @@ export function ChannelForm({ channel, onSaved, onCancel }: ChannelFormProps): R
         ? Boolean(githubCopilotCredentials)
         : isXaiProvider
         ? Boolean(xaiCredentials)
-        : Boolean(apiKey.trim())
+        : isGoogleAiUltraProvider
+          ? Boolean(googleAiUltraCredentials)
+          : Boolean(apiKey.trim())
   const requiresBaseUrlRiskAcknowledgement = isThirdPartyBaseUrl(provider, baseUrl)
     && normalizeBaseUrl(baseUrl) !== acknowledgedBaseUrl
 
@@ -711,6 +729,74 @@ export function ChannelForm({ channel, onSaved, onCancel }: ChannelFormProps): R
     }
   }
 
+  const handleCancelGoogleAiUltraLogin = (): void => {
+    googleAiUltraLoggingInRef.current = false
+    void window.electronAPI.googleAiUltraOAuthCancel()
+  }
+
+  /** 发起 Google AI Ultra 订阅 OAuth 登录（DPoP 绑定密钥对由 Pi SDK 生成并随凭据保存）。 */
+  const handleGoogleAiUltraLogin = async (): Promise<void> => {
+    googleAiUltraLoggingInRef.current = true
+    setGoogleAiUltraLoggingIn(true)
+    setTestResult(null)
+    try {
+      const result = await window.electronAPI.googleAiUltraOAuthLogin({
+        clientId: googleAiUltraClientId.trim(),
+        clientSecret: googleAiUltraClientSecret.trim(),
+      })
+      if (!result.success || !result.credentials) {
+        toast.error(result.message ?? 'Google AI Ultra 登录失败，请重试')
+        return
+      }
+      const credentials = result.credentials
+      setApiKey(credentials)
+
+      let ultraModels: ChannelModel[] = []
+      try {
+        const modelsResult = await window.electronAPI.fetchModels({ provider, baseUrl, apiKey: credentials })
+        setFetchResult(modelsResult)
+        if (modelsResult.success && modelsResult.models.length > 0) {
+          ultraModels = modelsResult.models.map((model) => ({ ...model, enabled: true }))
+          setModels(ultraModels)
+        }
+      } catch (modelErr) {
+        console.error('[模型配置表单] 拉取 Google AI Ultra 模型失败:', modelErr)
+      }
+
+      const savedModels = ultraModels.length > 0 ? ultraModels : models
+      const saveBaseUrl = baseUrl || PROVIDER_DEFAULT_URLS['google-ai-ultra'] || ''
+      if (isEdit && channel) {
+        await window.electronAPI.updateChannel(channel.id, {
+          name,
+          provider,
+          baseUrl: saveBaseUrl,
+          apiKey: credentials,
+          models: savedModels,
+          enabled,
+        })
+        toast.success('Google AI Ultra 登录成功')
+      } else {
+        const input: ChannelCreateInput = {
+          name: name.trim() || PROVIDER_LABELS['google-ai-ultra'],
+          provider,
+          baseUrl: saveBaseUrl,
+          apiKey: credentials,
+          models: savedModels,
+          enabled,
+        }
+        const saved = await window.electronAPI.createChannel(input)
+        toast.success('Google AI Ultra 渠道已创建')
+        onSaved(saved)
+      }
+    } catch (error) {
+      console.error('[模型配置表单] Google AI Ultra 登录失败:', error)
+      toast.error(error instanceof Error ? error.message : 'Google AI Ultra 登录失败，请重试')
+    } finally {
+      googleAiUltraLoggingInRef.current = false
+      setGoogleAiUltraLoggingIn(false)
+    }
+  }
+
   /** 从供应商 API 拉取可用模型列表。 */
   const fetchAvailableModels = async (): Promise<void> => {
     // 订阅 provider 走 Pi SDK 内置目录，不依赖 baseUrl；其余 provider 仍要求 baseUrl。
@@ -1016,7 +1102,7 @@ export function ChannelForm({ channel, onSaved, onCancel }: ChannelFormProps): R
           <div className="px-4 py-3 space-y-2">
             <div className="flex items-center justify-between">
               <div className="text-sm font-medium text-foreground">
-                {isCodexProvider ? 'ChatGPT 登录' : isGithubCopilotProvider ? 'GitHub Copilot 登录' : isXaiProvider ? 'xAI 登录' : isZhipuTeamProvider ? '智谱团队版凭证' : 'API Key'}
+                {isCodexProvider ? 'ChatGPT 登录' : isGithubCopilotProvider ? 'GitHub Copilot 登录' : isXaiProvider ? 'xAI 登录' : isGoogleAiUltraProvider ? 'Google AI Ultra 登录' : isZhipuTeamProvider ? '智谱团队版凭证' : 'API Key'}
               </div>
               {/* 订阅 OAuth 无标准 API Key 测试路径，隐藏测试按钮 */}
               {!isSubscriptionProvider && (
@@ -1150,6 +1236,49 @@ export function ChannelForm({ channel, onSaved, onCancel }: ChannelFormProps): R
                     <span>已登录 xAI（Grok）订阅</span>
                   </div>
                 ) : <div className="text-xs text-muted-foreground">Proma 会代理设备码与 token 请求；授权页由系统浏览器打开。若浏览器无可用代理，可扫码在另一台设备完成授权。</div>}
+              </div>
+            ) : isGoogleAiUltraProvider ? (
+              <div className="space-y-2">
+                <Input
+                  value={googleAiUltraClientId}
+                  onChange={(e) => setGoogleAiUltraClientId(e.target.value)}
+                  placeholder="Google OAuth Client ID（Desktop 应用类型）"
+                  disabled={googleAiUltraLoggingIn}
+                />
+                <Input
+                  type={showApiKey ? 'text' : 'password'}
+                  value={googleAiUltraClientSecret}
+                  onChange={(e) => setGoogleAiUltraClientSecret(e.target.value)}
+                  placeholder="Google OAuth Client Secret"
+                  disabled={googleAiUltraLoggingIn}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  onClick={() => void handleGoogleAiUltraLogin()}
+                  disabled={googleAiUltraLoggingIn}
+                  className="w-full"
+                >
+                  {googleAiUltraLoggingIn ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
+                  <span>{googleAiUltraLoggingIn ? '等待浏览器授权…' : hasRequiredSecret ? '重新登录 Google AI Ultra' : '用 Google 账号登录'}</span>
+                </Button>
+                {googleAiUltraLoggingIn && (
+                  <Button variant="ghost" size="sm" type="button" onClick={handleCancelGoogleAiUltraLogin} className="w-full text-muted-foreground">
+                    取消登录
+                  </Button>
+                )}
+                {hasRequiredSecret ? (
+                  <div className="flex items-center gap-1.5 text-xs text-emerald-600">
+                    <CheckCircle2 size={12} className="shrink-0" />
+                    <span>已登录 Google AI Ultra 订阅</span>
+                  </div>
+                ) : (
+                  <div className="text-xs text-muted-foreground space-y-1">
+                    <div>Google 按应用单独审批 OAuth 客户端，需在 Google Cloud Console 创建「桌面应用 (Desktop app)」类型的 OAuth 客户端并填入上方凭据（同时需在 Google AI Studio 开通 AI Ultra / Gemini API 订阅资格）。</div>
+                    <div>也可设置环境变量 GOOGLE_AI_ULTRA_CLIENT_ID / GOOGLE_AI_ULTRA_CLIENT_SECRET。授权页将由系统浏览器打开，DPoP 密钥与刷新令牌会加密保存在渠道中。</div>
+                  </div>
+                )}
               </div>
             ) : isZhipuTeamProvider ? (
               <div className="space-y-2">
