@@ -17,6 +17,15 @@
 > 由于我们的精力实在过于有限，目前 Proma 开源版本处于无法及时更新的阶段，我们不得不把我们的几乎全部精力投入到 Proma 商业版的建设当中，如果你希望获得到更好的 Agent 体验、更及时的更新和修复，请下载 Proma 商业版：https://proma.cool/download
 
 
+## 来源声明 / Attribution
+
+本仓库代码基于开源项目 **Proma**（https://github.com/proma-ai/Proma，作者 ErlichLiu）二次开发，版权声明沿用原仓库（`Copyright © 2024-2026 Erlich Liu`）。
+
+本仓库的增量工作：将官方商业版的 **Super Agent 引擎**（三层架构 Main→Organizer→Subagent、Pacer 巡检、Supervisor 监督、例行任务回投等）移植进开源代码，并对照官方 changelog（v0.21.92 → v0.25.62）逐条补齐开源版缺失的功能。
+
+Release 安装包（`Proma.Setup.0.25.62.exe` 等）均由本仓库源码构建，与源码同源。
+
+
 
 Proma 是一款为专业用户打造的开源通用的桌面端 Agent 产品。功能涵盖了主流 Agent 具备的所有功能，包括 
 
