@@ -14,6 +14,7 @@
 import { app, BrowserWindow, screen } from 'electron'
 import type { BrowserWindowConstructorOptions } from 'electron'
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { COMPUTER_USE_IPC_CHANNELS } from '@proma/shared'
 import type { ComputerUsePreviewState } from '@proma/shared'
 
@@ -107,7 +108,15 @@ function getOrCreatePreviewWindow(): BrowserWindow | null {
         query: { window: 'computer-use-preview' },
       })
     } else {
-      win.loadURL('http://127.0.0.1:5173?window=computer-use-preview')
+      // dev 模式优先 vite dev server（HMR）；未起 vite（`bun run start`）时回退到已构建 renderer。
+      void win.loadURL('http://127.0.0.1:5173?window=computer-use-preview').catch(() => {
+        // 等待失败导航 teardown 结束再加载文件，避免 ERR_ABORTED 竞态。
+        setTimeout(() => {
+          if (existsSync(join(__dirname, 'renderer', 'index.html'))) {
+            void win.loadFile(join(__dirname, 'renderer', 'index.html'), { query: { window: 'computer-use-preview' } }).catch(() => undefined)
+          }
+        }, 150)
+      })
     }
 
     previewWindow = win

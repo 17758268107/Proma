@@ -1044,11 +1044,9 @@ function buildWebTools(sdk: PiSdk, ctx: PiBuiltinToolsContext): ToolDefinition[]
   ] as unknown as ToolDefinition[]
 }
 
-// ===== Collaboration 工具（占位，下阶段实现） =====
-
-// collaboration 逻辑较重（涉及子会话生命周期管理、EventBus 订阅、BlockedEvent 冒泡），
-// 需要独立桥接文件。
-// TODO: 从 agent-collaboration-tools.ts 提取核心逻辑到 service 层，再桥接到 Pi。
+// ===== Collaboration 工具 =====
+// 由 buildPiCollaborationTools（agent-collaboration-tools.ts）提供，在文件末尾按
+// 工作区与委派上下文条件注入（见 collaboration 桥接）。
 
 // ===== 受管浏览器工具 =====
 

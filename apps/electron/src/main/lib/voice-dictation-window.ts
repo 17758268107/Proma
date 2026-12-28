@@ -8,6 +8,7 @@
 import { app, BrowserWindow, screen, type BrowserWindowConstructorOptions } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { VOICE_DICTATION_IPC_CHANNELS, type VoiceDictationOutputMode, type VoiceDictationShownEvent } from '../../types'
 import { getSettings } from './settings-service'
 import {
@@ -194,7 +195,15 @@ function getOrCreateVoiceIndicatorWindow(): BrowserWindow {
       query: { window: 'voice-dictation-indicator' },
     })
   } else {
-    indicator.loadURL('http://127.0.0.1:5173?window=voice-dictation-indicator')
+    // dev 模式优先 vite dev server（HMR）；未起 vite（`bun run start`）时回退到已构建 renderer。
+    void indicator.loadURL('http://127.0.0.1:5173?window=voice-dictation-indicator').catch(() => {
+      // 等待失败导航 teardown 结束再加载文件，避免 ERR_ABORTED 竞态。
+      setTimeout(() => {
+        if (existsSync(join(__dirname, 'renderer', 'index.html'))) {
+          void indicator.loadFile(join(__dirname, 'renderer', 'index.html'), { query: { window: 'voice-dictation-indicator' } }).catch(() => undefined)
+        }
+      }, 150)
+    })
   }
 
   voiceIndicatorWindow = indicator

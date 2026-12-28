@@ -38,6 +38,7 @@
     "jotai-family": "^1.1.0"
   },
   "overrides": {
+    "@earendil-works/chord": "1.12.0",
     "@earendil-works/pi-agent-core": "1.12.0",
     "@earendil-works/pi-ai": "1.12.0",
     "@earendil-works/pi-coding-agent": "1.12.0",
@@ -50,6 +51,7 @@
   },
   "patchedDependencies": {
     "node-pty@1.1.0": "patches/node-pty@1.1.0.patch",
-    "@earendil-works/pi-ai@1.12.0": "patches/@earendil-works%2Fpi-ai@1.12.0.patch"
+    "@earendil-works/pi-ai@1.12.0": "patches/@earendil-works%2Fpi-ai@1.12.0.patch",
+    "@earendil-works/pi-coding-agent@1.12.0": "patches/@earendil-works%2Fpi-coding-agent@1.12.0.patch"
   }
 }

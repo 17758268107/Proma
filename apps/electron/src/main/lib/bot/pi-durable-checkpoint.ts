@@ -11,8 +11,8 @@
  * 都写进 durable storage，进程死亡后可从 storage 扫描出未完成回合，为「死亡续跑」
  * 提供事实依据。不替换运行时、不接管工具调度、不改变现有消息流。
  *
- * 注意：pi-durable 内部依赖 chord 的 ./watch ./output ./sqlite 等子路径，这些子路径
- * 在 chord 0.87.1 的 dist 中可能不存在。因此本模块使用动态 import() 加载 pi-durable，
+ * 注意：pi-durable 1.12.0 依赖 @earendil-works/chord 1.12.0（已通过 package.json overrides 锁定）。
+ * 为防止依赖缺失时拖垮整个应用，本模块使用动态 import() 加载 pi-durable，
  * 加载失败时优雅降级（checkpoint 不可用但不影响应用运行）。
  *
  * 接入点：pi-session.ts 的 openPiSession —— 在 send 前 beginTurn、回合结束后

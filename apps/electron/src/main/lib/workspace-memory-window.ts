@@ -75,12 +75,20 @@ function createWorkspaceMemoryWindow(workspaceSlug: string, relativePath?: strin
   windowsByWorkspace.set(workspaceSlug, win)
 
   const isDev = !app.isPackaged
+  const query = { window: 'workspace-memory', workspace: workspaceSlug, ...(relativePath ? { file: relativePath } : {}) }
   if (isDev) {
-    void win.loadURL(`http://127.0.0.1:5173?window=workspace-memory&workspace=${encodeURIComponent(workspaceSlug)}${relativePath ? `&file=${encodeURIComponent(relativePath)}` : ''}`)
-  } else {
-    void win.loadFile(join(__dirname, 'renderer', 'index.html'), {
-      query: { window: 'workspace-memory', workspace: workspaceSlug, ...(relativePath ? { file: relativePath } : {}) },
+    // dev 模式优先 vite dev server（HMR）；未起 vite（`bun run start`）时回退到已构建 renderer。
+    const search = new URLSearchParams(query).toString()
+    void win.loadURL(`http://127.0.0.1:5173?${search}`).catch(() => {
+      // 等待失败导航 teardown 结束再加载文件，避免 ERR_ABORTED 竞态。
+      setTimeout(() => {
+        if (existsSync(join(__dirname, 'renderer', 'index.html'))) {
+          void win.loadFile(join(__dirname, 'renderer', 'index.html'), { query }).catch(() => undefined)
+        }
+      }, 150)
     })
+  } else {
+    void win.loadFile(join(__dirname, 'renderer', 'index.html'), { query })
   }
 
   win.once('ready-to-show', () => {

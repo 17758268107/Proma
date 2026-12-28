@@ -8,6 +8,7 @@
 import { app, BrowserWindow, screen, shell } from 'electron'
 import type { Rectangle } from 'electron'
 import { basename, join } from 'path'
+import { existsSync } from 'fs'
 import type { DetachedPreviewWindowData, DetachedPreviewWindowInput } from '@proma/shared'
 
 const previewDataById = new Map<string, DetachedPreviewWindowData>()
@@ -118,7 +119,15 @@ export function openDetachedPreviewWindow(
 
   const isDev = !app.isPackaged
   if (isDev) {
-    win.loadURL(`http://127.0.0.1:5173?window=detached-preview&previewId=${encodeURIComponent(id)}`)
+    // dev 模式优先 vite dev server（HMR）；未起 vite（`bun run start`）时回退到已构建 renderer。
+    void win.loadURL(`http://127.0.0.1:5173?window=detached-preview&previewId=${encodeURIComponent(id)}`).catch(() => {
+      // 等待失败导航 teardown 结束再加载文件，避免 ERR_ABORTED 竞态。
+      setTimeout(() => {
+        if (existsSync(join(__dirname, 'renderer', 'index.html'))) {
+          void win.loadFile(join(__dirname, 'renderer', 'index.html'), { query: { window: 'detached-preview', previewId: id } }).catch(() => undefined)
+        }
+      }, 150)
+    })
   } else {
     win.loadFile(join(__dirname, 'renderer', 'index.html'), {
       query: { window: 'detached-preview', previewId: id },

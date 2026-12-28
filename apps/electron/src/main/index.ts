@@ -3,6 +3,15 @@ import { join, resolve } from 'path'
 import { pathToFileURL } from 'url'
 import { existsSync } from 'fs'
 
+// 直接以 `electron .` / `bunx electron .`（start / dev:electron 脚本的启动方式）运行时，
+// 本版本 Electron 会把 app.isPackaged 误判为 true（已用探测脚本验证），
+// 导致 userData、启动页与全部资源路径错误落到打包分支：启动页文件找不到被销毁，
+// window-all-closed 随即触发 app.quit()，主窗口永远不会创建。
+// 经由 electron 可执行文件启动必然不是打包产物，据此修正全局判定（所有读取 app.isPackaged 的模块都受影响）。
+if (/(?:^|[/\\])electron(?:|\.exe)$/.test(process.execPath)) {
+  Object.defineProperty(app, 'isPackaged', { get: () => false, configurable: true })
+}
+
 // Dev 与正式版使用独立的 userData 目录，避免共享 Chromium SingletonLock 导致 dev 启动被静默退出
 // 必须在任何会读取 userData 路径的模块加载之前执行
 if (!app.isPackaged) {
@@ -560,14 +569,33 @@ function createWindow(): void {
     if (!mainWindow || mainWindow.isDestroyed()) {
       return Promise.reject(new Error('主窗口已销毁'))
     }
-    return isDev
-      ? mainWindow.loadURL(rendererEntryUrl)
-      : mainWindow.loadFile(rendererPath)
+    if (!isDev) return mainWindow.loadFile(rendererPath)
+    // 已回退过（renderer 崩溃恢复等场景）：dev server 已确认不可用，直接加载文件。
+    if (rendererFileFallbackTried) return mainWindow.loadFile(rendererPath)
+    // dev 模式优先 vite dev server（HMR）；`bun run start`（build 后直接 electron .）
+    // 未起 vite 时回退到已构建 renderer。
+    return mainWindow.loadURL(rendererEntryUrl).catch((error) => {
+      if (!existsSync(rendererPath)) throw error
+      rendererFileFallbackTried = true
+      console.warn('[启动] Dev server 不可用，回退到已构建 renderer:', error)
+      // 必须等失败导航 teardown 结束再加载文件，否则新导航会被中断（ERR_ABORTED）。
+      return new Promise<void>((resolve, reject) => {
+        setTimeout(() => {
+          if (!mainWindow || mainWindow.isDestroyed()) {
+            reject(new Error('主窗口已销毁'))
+            return
+          }
+          mainWindow.loadFile(rendererPath).then(resolve, reject)
+        }, 150)
+      })
+    })
   }
 
   // 主 Renderer 无法加载或崩溃时，不能让启动页无限停留；优先有限次数自动恢复。
   let hasShownRendererFailure = false
   let rendererRecoveryAttempts: number[] = []
+  // dev 模式下 vite dev server 不可达时，是否已尝试回退到已构建 renderer 文件。
+  let rendererFileFallbackTried = false
   const showRendererFailure = (reason: string): void => {
     if (!mainWindow || mainWindow.isDestroyed()) return
 
@@ -592,6 +620,12 @@ function createWindow(): void {
   }
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3) return
+    // dev 模式下 dev server 失败由 loadMainRenderer 的 promise 链负责文件回退；
+    // 这里只标记，避免事件路径与 promise 路径同时处理造成导航竞态。
+    if (isDev && !rendererFileFallbackTried && existsSync(rendererPath)) {
+      rendererFileFallbackTried = true
+      return
+    }
     console.error(`[启动] 主 Renderer 加载失败 (${errorCode}): ${errorDescription} (${validatedURL})`)
     showRendererFailure(errorDescription)
   })

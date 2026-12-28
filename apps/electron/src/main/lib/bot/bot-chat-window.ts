@@ -15,6 +15,7 @@
 
 import { app, BrowserWindow, nativeImage } from 'electron'
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { bindBrowserGuestHost } from '../browser-guest-host'
 
 /** Bot 窗口的渲染入口标识（对应 renderer `?window=bot`，D8 落地该分支）。 */
@@ -114,7 +115,17 @@ export function openBotWindow(options: OpenBotWindowOptions = {}): BrowserWindow
   hiddenByUser = false
 
   if (!app.isPackaged) {
-    void win.loadURL(`http://127.0.0.1:5173?window=${BOT_WINDOW_QUERY}${options.botId ? `&botId=${encodeURIComponent(options.botId)}` : ''}`)
+    // dev 模式优先 vite dev server（HMR）；未起 vite（`bun run start`）时回退到已构建 renderer。
+    void win.loadURL(`http://127.0.0.1:5173?window=${BOT_WINDOW_QUERY}${options.botId ? `&botId=${encodeURIComponent(options.botId)}` : ''}`).catch(() => {
+      // 等待失败导航 teardown 结束再加载文件，避免 ERR_ABORTED 竞态。
+      setTimeout(() => {
+        if (existsSync(join(__dirname, 'renderer', 'index.html'))) {
+          void win.loadFile(join(__dirname, 'renderer', 'index.html'), {
+            query: options.botId ? { window: BOT_WINDOW_QUERY, botId: options.botId } : { window: BOT_WINDOW_QUERY },
+          }).catch(() => undefined)
+        }
+      }, 150)
+    })
   } else {
     void win.loadFile(join(__dirname, 'renderer', 'index.html'), {
       query: options.botId ? { window: BOT_WINDOW_QUERY, botId: options.botId } : { window: BOT_WINDOW_QUERY },

@@ -5,9 +5,9 @@
  * 无边框 + 透明 + 置顶，失焦自动隐藏。
  */
 
-import { BrowserWindow, screen } from 'electron'
+import { BrowserWindow, screen, app } from 'electron'
 import { join } from 'path'
-import { app } from 'electron'
+import { existsSync } from 'fs'
 
 /** 快速任务窗口单例 */
 let quickTaskWindow: BrowserWindow | null = null
@@ -47,12 +47,21 @@ export function createQuickTaskWindow(): void {
 
   // 加载渲染进程（附带 query 参数区分窗口类型）
   const isDev = !app.isPackaged
+  const rendererPath = join(__dirname, 'renderer', 'index.html')
   if (isDev) {
-    quickTaskWindow.loadURL('http://127.0.0.1:5173?window=quick-task')
-  } else {
-    quickTaskWindow.loadFile(join(__dirname, 'renderer', 'index.html'), {
-      query: { window: 'quick-task' },
+    // dev 模式优先 vite dev server（HMR）；`bun run start`（build 后直接 electron .）
+    // 未起 vite 时回退到已构建的 renderer 文件，保证离线可用。
+    void quickTaskWindow.loadURL('http://127.0.0.1:5173?window=quick-task').catch(() => {
+      // 等待失败导航 teardown 结束再加载文件，避免 ERR_ABORTED 竞态。
+      const win = quickTaskWindow
+      setTimeout(() => {
+        if (win && !win.isDestroyed() && existsSync(rendererPath)) {
+          void win.loadFile(rendererPath, { query: { window: 'quick-task' } }).catch(() => undefined)
+        }
+      }, 150)
     })
+  } else {
+    quickTaskWindow.loadFile(rendererPath, { query: { window: 'quick-task' } })
   }
 
   // 失焦自动隐藏
