@@ -18,6 +18,16 @@
 
 
 
+## 关于本仓库
+
+本仓库是 **Proma 开源版**（https://github.com/proma-ai/Proma）的个人增强分支，由本人独立开发维护：在开源版基础上，自主完成官方商业版 **Super Agent 引擎**的移植（三层架构 Main→Organizer→Subagent、Pacer 巡检、Supervisor 监督、例行任务回投等），并对照官方 changelog（v0.21.92 → v0.25.62）逐条补齐开源版缺失的功能。
+
+基础代码版权归原项目作者 Erlich Liu（`Copyright © 2024-2026 Erlich Liu`），遵循原仓库的开源许可证发布。
+
+Release 安装包（`Proma.Setup.0.25.62.exe` 等）均由本仓库源码构建，与源码同源。
+
+
+
 Proma 是一款为专业用户打造的开源通用的桌面端 Agent 产品。功能涵盖了主流 Agent 具备的所有功能，包括 
 
 - Chat 模式
@@ -58,7 +68,7 @@ Proma 是一款为专业用户打造的开源通用的桌面端 Agent 产品。�
 
 ### 开源版下载
 
-从 [GitHub Releases](https://github.com/proma-ai/Proma/releases) 下载开源版本，提供 macOS Apple Silicon、macOS Intel、Windows、Ubuntu/Debian x86_64 的 `.deb` 安装包和 Linux x86_64 AppImage。Linux 的安装、安全边界和支持范围见 [Linux 说明](./docs/linux.md)。
+从本仓库 [GitHub Releases](https://github.com/17758268107/Proma/releases) 下载，提供 Windows 等平台的安装包（当前版本 `v0.25.62`）。安装包均由本仓库源码构建，与源码同源。
 
 
 
