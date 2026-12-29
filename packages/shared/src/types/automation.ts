@@ -121,6 +121,8 @@ export interface Automation extends AutomationActiveWindow {
   notificationTargets?: AutomationNotificationTarget[]
   /** 创建来源会话 ID（作为模板，运行时不复用而是新建子会话） */
   sourceSessionId?: string
+  /** 所属 Proma Bot ID（机器人例行任务；普通自动任务缺省） */
+  botId?: string
   /** 创建时间 */
   createdAt: number
   /** 更新时间 */
@@ -171,6 +173,8 @@ export interface CreateAutomationInput extends AutomationActiveWindow {
   sessionMode?: AutomationSessionMode
   notificationTargets?: AutomationNotificationTarget[]
   sourceSessionId?: string
+  /** 所属 Proma Bot ID（机器人例行任务；普通自动任务缺省） */
+  botId?: string
   /** 创建后是否立即启用（默认 true） */
   active?: boolean
 }

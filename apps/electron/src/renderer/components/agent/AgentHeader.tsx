@@ -6,9 +6,11 @@
 
 import * as React from 'react'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
-import { Check, ChevronDown, PanelRight, Pencil, Split, X } from 'lucide-react'
+import { toast } from 'sonner'
+import { Check, ChevronDown, PanelRight, Pencil, Split, Users, X } from 'lucide-react'
 import { agentSessionsAtom, agentSideTemporaryAgentMapAtom, agentDiffPanelTabAtom, currentSessionSidePanelOpenAtom, getExplorationSidePanelTab } from '@/atoms/agent-atoms'
-import { tabsAtom, updateTabTitle } from '@/atoms/tab-atoms'
+import { tabsAtom, updateTabTitle, activeTabIdAtom } from '@/atoms/tab-atoms'
+import { botsAtom } from '@/atoms/bot-atoms'
 import { replaceAgentSessionInFreshnessOrder } from '@/lib/agent-session-list'
 import { cn } from '@/lib/utils'
 import {
@@ -34,6 +36,40 @@ export function AgentHeader({ sessionId }: AgentHeaderProps): React.ReactElement
   const [editing, setEditing] = React.useState(false)
   const [editTitle, setEditTitle] = React.useState('')
   const inputRef = React.useRef<HTMLInputElement>(null)
+  const setActiveTabId = useSetAtom(activeTabIdAtom)
+  const bots = useAtomValue(botsAtom)
+  const setBots = useSetAtom(botsAtom)
+
+  /** 一键切换到 Bot 模式：创建新 Bot 并将当前标签切换为 Bot 对话。 */
+  const handleSwitchToBot = React.useCallback(async (): Promise<void> => {
+    try {
+      const bot = await window.electronAPI.createBot()
+      // 用 Agent 会话标题作为 Bot 名称
+      if (session?.title) {
+        try {
+          const renamed = await window.electronAPI.updateBot({ id: bot.id, name: session.title })
+          if (renamed) {
+            setBots((prev) => prev.map((b) => (b.id === bot.id ? renamed : b)))
+          }
+        } catch { /* 重命名失败不阻塞切换 */ }
+      }
+      setTabs((current) => {
+        // 替换当前 Agent 标签为 Bot 标签
+        const updated = current.map((tab) =>
+          tab.type === 'agent' && tab.sessionId === sessionId
+            ? { ...tab, id: bot.id, type: 'chat' as const, sessionId: bot.id, title: bot.name }
+            : tab
+        )
+        return updated.some((t) => t.id === bot.id) ? updated : [...updated, { id: bot.id, type: 'chat' as const, sessionId: bot.id, title: bot.name }]
+      })
+      setActiveTabId(bot.id)
+      void window.electronAPI.markBotViewed(bot.id).catch(() => undefined)
+      toast.success(`已切换到 Bot「${bot.name}」`)
+    } catch (error) {
+      console.error('[AgentHeader] 切换到 Bot 失败:', error)
+      toast.error('切换到 Bot 失败', { description: error instanceof Error ? error.message : String(error) })
+    }
+  }, [session?.title, sessionId, setActiveTabId, setTabs, setBots])
 
   const explorationBranches = React.useMemo(() => sessions
     .filter((item) => item.explorationParentSessionId === sessionId && item.explorationSourceMessageId)
@@ -144,6 +180,10 @@ export function AgentHeader({ sessionId }: AgentHeaderProps): React.ReactElement
             <DropdownMenuItem onSelect={startEdit}>
               <Pencil className="size-3.5" />
               重命名
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => { void handleSwitchToBot() }}>
+              <Users className="size-3.5" />
+              切换到 Bot
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

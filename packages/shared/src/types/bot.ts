@@ -50,3 +50,20 @@ export const BOT_IPC_CHANNELS = {
   /** 主进程 → 渲染端：Bot 列表变更广播。 */
   CHANGED: 'proma-bot-legacy:changed',
 } as const
+
+// ===== Bot 输入规范化常量 =====
+
+/**
+ * Bot 名称最大长度。
+ * 与引擎目录 store（bot-store.ts）中名称统一 `slice(0, 80)` 的截断保持一致。
+ */
+export const BOT_NAME_MAX_LENGTH = 80
+
+/** Bot 档案（记忆）最大长度：与任务工具文本上限一致。 */
+export const BOT_MEMORY_MAX_LENGTH = 4000
+
+/** 默认 Bot 头像 emoji（与 bot-manager.ts、渲染层回落值一致）。 */
+export const DEFAULT_BOT_AVATAR = '🤖'
+
+/** 默认 Bot 名称（与 bot-store.ts 中 DEFAULT_BOT_NAME 一致）。 */
+export const DEFAULT_BOT_NAME = 'Proma Bot'

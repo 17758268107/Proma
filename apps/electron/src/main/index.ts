@@ -53,6 +53,10 @@ function registerProtocolsAndHandlers(): void {
 
 import { getSettings, updateSettings } from './lib/settings-service'
 import { handlePromaFileRequest } from './lib/local-file-protocol'
+// Proma Bot 引擎（商业版对齐）：主进程单例装配 + proma-bot:* IPC 注册
+import { getBotRuntime, stopBotRuntime } from './lib/bot/bot-runtime-assembly'
+import { registerBotIpc } from './lib/bot/bot-ipc'
+import { getBotWindow } from './lib/bot/bot-chat-window'
 
 // 处理 EPIPE 错误：当 stdout/stderr 管道被关闭时（如 electronmon 重启），忽略写入错误
 // 这在开发环境热重载时经常发生，不影响应用功能
@@ -744,6 +748,13 @@ async function bootstrap(): Promise<void> {
   // Register IPC handlers
   registerIpcHandlers()
 
+  // Bot 引擎装配：main 进程单例 + 注册 proma-bot:* IPC。
+  // 装配失败只降级 Bot 功能，不影响主窗口与既有 IPC。
+  safeRun('registerBotIpc', () => {
+    getBotRuntime()
+    registerBotIpc()
+  })
+
   // 收敛上次退出时遗留的运行中委派子会话（内存态丢失，无法续跑）
   safeRun('markRunningDelegationsAsInterrupted', markRunningDelegationsAsInterrupted)
 
@@ -874,6 +885,17 @@ async function bootstrap(): Promise<void> {
     if (!mainWindow || mainWindow.isDestroyed()) {
       createWindow()
     } else {
+      // Dock 点击：Bot 窗口存在但被隐藏时优先恢复它
+      try {
+        const botWin = getBotWindow()
+        if (botWin && !botWin.isDestroyed() && !botWin.isVisible()) {
+          botWin.show()
+          botWin.focus()
+          return
+        }
+      } catch {
+        /* Bot 引擎未启动时忽略 */
+      }
       // 窗口已存在但可能被隐藏（macOS 关闭按钮 = hide），重新显示
       showAndFocusMainWindow()
     }
@@ -973,6 +995,12 @@ app.on('before-quit', () => {
   disposeAgentIslandService()
   // 关闭 Pi MCP 桥接连接（释放 stdio 子进程）
   disposePiMcpConnections().catch(() => {})
+  // Proma Bot 引擎：停例行 ticker 并释放目录锁
+  try {
+    stopBotRuntime()
+  } catch (error) {
+    console.error('[Proma Bot] 引擎停止失败:', error)
+  }
   // Clean up system tray before quitting
   destroyTray()
 })

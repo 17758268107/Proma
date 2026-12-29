@@ -68,3 +68,6 @@ export * from './agent-island'
 
 // 用户授权的 Markdown Vault 相关类型
 export * from './vault'
+
+// Proma Bot（本地 Bot 模式）相关类型
+export * from './bot'

@@ -377,6 +377,16 @@ export interface AppSettings {
   agentIsland?: AgentIslandSettings
   /** 主窗口状态（大小、位置、是否最大化） */
   mainWindowState?: MainWindowState
+  /** 联网搜索 provider（auto/exa/brave/tavily，默认 auto）。 */
+  webSearchProvider?: WebSearchProvider
+  /** BYOK 生图（OpenAI 兼容 images 协议）。默认关闭。 */
+  imageGen?: ImageGenSettings
+  /** Proma Bot 引擎总开关（默认关闭）。 */
+  botEnabled?: boolean
+  /** 允许 Bot 使用 Computer Use 桌面能力。 */
+  botComputerUseEnabled?: boolean
+  /** 允许 Bot 使用自定义模型渠道。 */
+  botCustomModelEnabled?: boolean
 }
 
 /** 当前发布的 Onboarding 内容版本。提升该值可让所有用户重新完成新版引导。 */
@@ -437,6 +447,85 @@ export const APP_ICON_IPC_CHANNELS = {
   /** 设置应用图标（variant ID） */
   SET: 'app-icon:set',
 } as const
+
+// ===== 联网搜索（BYOK）设置 =====
+
+export type WebSearchProvider = 'auto' | 'exa' | 'brave' | 'tavily'
+
+export const WEB_SEARCH_PROVIDERS: WebSearchProvider[] = ['auto', 'exa', 'brave', 'tavily']
+
+/** 容错读取脏数据：非法或缺失一律回落 auto。 */
+export function normalizeWebSearchProvider(input: unknown): WebSearchProvider {
+  return WEB_SEARCH_PROVIDERS.includes(input as WebSearchProvider)
+    ? input as WebSearchProvider
+    : 'auto'
+}
+
+export type ApiKeyWebSearchProvider = Exclude<WebSearchProvider, 'auto'>
+
+export interface WebSearchProviderKeyTarget {
+  id: ApiKeyWebSearchProvider
+  label: string
+  serverName: string
+  aliasServerNames: string[]
+}
+
+export const WEB_SEARCH_PROVIDER_KEY_TARGETS: Record<ApiKeyWebSearchProvider, WebSearchProviderKeyTarget> = {
+  exa: { id: 'exa', label: 'Exa', serverName: 'exa', aliasServerNames: [] },
+  brave: { id: 'brave', label: 'Brave Search', serverName: 'brave-search', aliasServerNames: ['brave'] },
+  tavily: { id: 'tavily', label: 'Tavily', serverName: 'tavily-search', aliasServerNames: ['tavily'] },
+}
+
+// ===== BYOK 生图设置 =====
+
+/** 生图设置（用户自带 API Key）。 */
+export interface ImageGenSettings {
+  /** 是否启用（默认 false） */
+  enabled?: boolean
+  /** 服务地址，可填 `https://x/v1` 或 `https://x`，尾部斜杠自动归一 */
+  baseUrl?: string
+  /** 生图模型 ID */
+  model?: string
+  /** API Key（渲染端读取到的是解密后的值） */
+  apiKey?: string
+  /** 默认尺寸 */
+  size?: string
+}
+
+export const DEFAULT_IMAGE_GEN_SETTINGS: ImageGenSettings = {
+  enabled: false,
+  size: '1024x1024',
+}
+
+export const IMAGE_GEN_SIZE_OPTIONS = ['1024x1024', '1024x1536', '1536x1024', '512x512', '256x256'] as const
+
+/** 单次生图允许的帧数范围（frames > 1 时合成循环 GIF）。 */
+export const IMAGE_GEN_FRAMES_RANGE = { min: 2, max: 16 } as const
+
+export const IMAGE_GEN_DEFAULT_FRAMES = 1
+
+/** 容错读取脏数据：布尔只认真 true，字符串去空白，帧数按范围钳制。 */
+export function normalizeImageGenSettings(input: unknown): ImageGenSettings {
+  const raw = input && typeof input === 'object' ? input as Partial<ImageGenSettings> : {}
+  const readText = (value: unknown): string | undefined => {
+    if (typeof value !== 'string') return undefined
+    const trimmed = value.trim()
+    return trimmed.length > 0 ? trimmed : undefined
+  }
+  const size = readText(raw.size) ?? DEFAULT_IMAGE_GEN_SETTINGS.size
+  return {
+    enabled: raw.enabled === true,
+    baseUrl: readText(raw.baseUrl),
+    model: readText(raw.model),
+    apiKey: readText(raw.apiKey),
+    size,
+  }
+}
+
+export function normalizeImageGenFrames(input: unknown): number {
+  if (typeof input !== 'number' || !Number.isFinite(input)) return IMAGE_GEN_DEFAULT_FRAMES
+  return Math.min(IMAGE_GEN_FRAMES_RANGE.max, Math.max(IMAGE_GEN_FRAMES_RANGE.min, Math.round(input)))
+}
 
 /** Dock/Launcher 角标 IPC 通道 */
 export const DOCK_BADGE_IPC_CHANNELS = {

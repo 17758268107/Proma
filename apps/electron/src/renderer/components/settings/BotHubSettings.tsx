@@ -2,7 +2,7 @@
  * BotHubSettings - 多平台机器人连接设置 Hub
  *
  * 左侧平台选择栏 + 右侧配置面板。
- * 支持飞书、Slack、钉钉、微信（WeClaw）四个平台。
+ * 支持飞书、Slack、钉钉、微信（WeClaw）四个平台，以及 Proma Bot 引擎开关。
  */
 
 import * as React from 'react'
@@ -18,6 +18,7 @@ import { SlackSettings } from './SlackSettings'
 import { DingTalkSettings } from './DingTalkSettings'
 import { WeChatSettings } from './WeChatSettings'
 import { BotDefaultSettings } from './BotDefaultSettings'
+import { BotEngineSettings } from './BotEngineSettings'
 import { PromaLogoSettings } from './PromaLogoSettings'
 import feishuLogo from '@/assets/bots/feishu.png'
 import dingtalkLogo from '@/assets/bots/dingding.png'
@@ -27,7 +28,7 @@ import promaLogo from '@/assets/models/proma.png'
 
 // ===== 类型 =====
 
-type BotPlatformId = 'feishu' | 'slack' | 'dingtalk' | 'wechat' | 'defaults' | 'logos'
+type BotPlatformId = 'engine' | 'feishu' | 'slack' | 'dingtalk' | 'wechat' | 'defaults' | 'logos'
 
 interface BotPlatformDef {
   id: BotPlatformId
@@ -43,6 +44,12 @@ interface BotPlatformDef {
 // ===== 平台定义 =====
 
 const PLATFORMS: readonly BotPlatformDef[] = [
+  {
+    id: 'engine',
+    name: 'Proma Bot',
+    iconSrc: promaLogo,
+    iconBgClass: 'bg-muted',
+  },
   {
     id: 'feishu',
     name: '飞书',
@@ -99,7 +106,7 @@ function PlatformStatusDot({ platformId }: { platformId: BotPlatformId }): React
   const slackBotStates = useAtomValue(slackBotStatesAtom)
   const wechatState = useAtomValue(wechatBridgeStateAtom)
 
-  if (platformId === 'defaults' || platformId === 'logos') return null
+  if (platformId === 'engine' || platformId === 'defaults' || platformId === 'logos') return null
 
   const statusMap: Record<string, string> = {
     feishu: getPlatformStatus(feishuBotStates),
@@ -173,6 +180,8 @@ function PlatformSidebarItem({
 /** 根据平台 ID 渲染对应设置组件 */
 function renderPlatformPanel(id: BotPlatformId): React.ReactElement {
   switch (id) {
+    case 'engine':
+      return <BotEngineSettings />
     case 'feishu':
       return <FeishuSettings />
     case 'slack':

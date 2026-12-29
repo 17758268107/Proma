@@ -168,7 +168,7 @@ export function BotRoutinesDialog(): React.ReactElement | null {
 
   const handleDelete = async (routine: Automation): Promise<void> => {
     try {
-      await window.electronAPI.deleteAutomation(routine.id, true)
+      await window.electronAPI.deleteAutomation(routine.id)
       toast.success(`已删除例行任务「${routine.name}」`)
     } catch (error) {
       console.error('[Proma Bot] 删除例行任务失败:', error)

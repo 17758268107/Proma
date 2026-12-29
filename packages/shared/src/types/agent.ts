@@ -27,6 +27,10 @@ export interface AgentWorkspace {
   projectRootPath?: string
   /** 本地项目根目录的运行时状态；Proma 托管项目不设置此字段。 */
   projectRootStatus?: LocalProjectRootStatus
+  /** 是否为 Bot 专属工作区（只在 Bot 区展示，不进入普通项目列表）。 */
+  botWorkspace?: boolean
+  /** 是否已归档（归档项目的会话随项目一起收起）。 */
+  archived?: boolean
   /** 创建时间戳 */
   createdAt: number
   /** 更新时间戳 */
@@ -753,6 +757,8 @@ export interface AgentSessionMeta {
   openAIThinkingLevel?: AgentThinkingLevel
   /** 所属工作区 ID */
   workspaceId?: string
+  /** 所属 Proma Bot ID（Bot 会话只在 Bot 区展示，不进入项目列表）。 */
+  sourceBotId?: string
   /**
    * Agent 执行 cwd 的持久化语义。新会话使用 project；缺失字段兼容升级前的
    * session workbench cwd。

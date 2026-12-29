@@ -108,6 +108,8 @@ import { productivityToolsAtom, sessionHoverPreviewEnabledAtom } from '@/atoms/u
 import { CollapsedWorkspacePopover } from '@/components/agent/CollapsedWorkspacePopover'
 import { CollapsedToolsPopover, type CollapsedToolItem } from '@/components/agent/CollapsedToolsPopover'
 import { CollapsedSessionRail, type RailRecentItem } from '@/components/agent/CollapsedSessionRail'
+import { BotSidebarSection } from '@/components/bot/BotSidebarSection'
+import { botsAtom } from '@/atoms/bot-atoms'
 import { ObsidianIcon } from '@/components/obsidian/obsidian-brand'
 import { VirtualSidebarList, type VirtualSidebarRow } from '@/components/ui/virtual-sidebar-list'
 import { SidebarScrollBoundary } from '@/components/ui/sidebar-scroll-boundary'
@@ -170,7 +172,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
-import type { ConversationMeta, AgentSessionMeta, AgentWorkspace, WorkspaceCapabilities } from '@proma/shared'
+import type { ConversationMeta, AgentSessionMeta, AgentWorkspace, WorkspaceCapabilities, BotRecord } from '@proma/shared'
 
 function formatAutomationCount(count: number): string {
   return count > 99 ? '99+' : String(count)
@@ -696,6 +698,13 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
   const setSessionPathMap = useSetAtom(agentSessionPathMapAtom)
   const [currentWorkspaceId, setCurrentWorkspaceId] = useAtom(currentAgentWorkspaceIdAtom)
   const [workspaces, setWorkspaces] = useAtom(agentWorkspacesAtom)
+  const bots = useAtomValue(botsAtom)
+  // Bot 主会话与 Bot 专属工作区只在 Bot 区展示，不进入普通项目列表与收藏/归档。
+  const botSessionIds = React.useMemo(() => new Set(bots.map((bot) => bot.sessionId)), [bots])
+  const botWorkspaceIds = React.useMemo(() => new Set([
+    ...bots.map((bot) => bot.workspaceId),
+    ...workspaces.filter((workspace) => workspace.botWorkspace === true).map((workspace) => workspace.id),
+  ]), [bots, workspaces])
   const setMode = useSetAtom(appModeAtom)
 
   // 当前项目能力（MCP + Skill 计数）
@@ -943,11 +952,13 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
         s.pinned
         && !s.isDraft
         && !draftSessionIds.has(s.id)
+        // Bot 主会话只在 Bot 区展示，不进入项目列表
+        && !s.sourceBotId && !botSessionIds.has(s.id)
         && !hasPinnedVisibleParent(s, agentSessions)
       )
       return sortAgentSessionsByUpdatedAtDesc(filtered)
     },
-    [agentSessions, viewMode, draftSessionIds]
+    [agentSessions, botSessionIds, viewMode, draftSessionIds]
   )
 
   const pinnedAgentSessionTrees = React.useMemo<AgentSessionTreeItem[]>(
@@ -1562,6 +1573,8 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
           && !session.isDraft
           && !draftSessionIds.has(session.id)
           && !!session.sourceAutomationId
+          // Bot 主会话只在 Bot 区展示
+          && !session.sourceBotId && !botSessionIds.has(session.id)
         )
       )
       if (sessions.length === 0) return null
@@ -1570,7 +1583,7 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
         sessions,
       }
     },
-    [agentSessions, draftSessionIds],
+    [agentSessions, botSessionIds, draftSessionIds],
   )
 
   /** 完成项目排序并持久化（合成「自动任务」组与真实项目一起排序，二者分别持久化） */
@@ -1767,6 +1780,17 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
       },
     })
   }, [agentSessions, openSession, setActiveView, setUnviewedCompleted, setUnviewedDelegatedCompleted, store])
+
+  /** 打开 Bot 主会话：与普通会话一致走 openSession，保证 Tab 与视图同步。 */
+  const handleOpenBot = React.useCallback((bot: BotRecord): void => {
+    // 三层引擎：Bot 对话以普通 chat 标签承载（sessionId = 引擎 Bot ID），
+    // 内容区渲染 BotConversation → submitBotTurn，不再开 Agent 会话。
+    void window.electronAPI.markBotViewed(bot.id).catch(() => undefined)
+    setTabs((current) => current.some((tab) => tab.id === bot.id)
+      ? current
+      : [...current, { id: bot.id, type: 'chat' as const, sessionId: bot.id, title: bot.name }])
+    setActiveTabId(bot.id)
+  }, [setTabs, setActiveTabId])
 
   const clearQuickSwitchHints = React.useCallback((): void => {
     for (const row of quickSwitchHintRowsRef.current) {
@@ -2209,8 +2233,9 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
   /** Agent 普通历史按项目分组（排除置顶 / 归档 / draft） */
   const agentProjectGroups = React.useMemo<AgentProjectGroup[]>(
     () => {
+      const activeWorkspaces = workspaces.filter((workspace) => workspace.archived !== true && !botWorkspaceIds.has(workspace.id))
       const sessionsByWorkspaceId = new Map<string, AgentSessionMeta[]>()
-      for (const workspace of workspaces) {
+      for (const workspace of activeWorkspaces) {
         sessionsByWorkspaceId.set(workspace.id, [])
       }
 
@@ -2220,6 +2245,8 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
           && !session.pinned
           && !session.isDraft
           && !draftSessionIds.has(session.id)
+          // Bot 主会话只在 Bot 区展示，不进入项目列表
+          && !session.sourceBotId && !botSessionIds.has(session.id)
           // 自动任务会话不进入项目列表，统一归到「自动任务」视图
           && !isHiddenAutomationSession(session)
           // 已被置顶母会话收纳的子会话留在置顶区的母会话下面，避免重复显示为项目根会话
@@ -2228,7 +2255,12 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
       )
 
       const defaultWsId = workspaces.find((ws) => ws.slug === 'default')?.id ?? workspaces[0]?.id
+      const archivedWorkspaceIds = new Set(
+        workspaces.filter((workspace) => workspace.archived === true).map((workspace) => workspace.id),
+      )
       for (const session of visibleHistory) {
+        // 已归档项目的会话随项目一起收起，不能回落到默认项目显示。
+        if (session.workspaceId && archivedWorkspaceIds.has(session.workspaceId)) continue
         const targetId = session.workspaceId && sessionsByWorkspaceId.has(session.workspaceId)
           ? session.workspaceId
           : defaultWsId
@@ -2236,12 +2268,12 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
         sessionsByWorkspaceId.get(targetId)!.push(session)
       }
 
-      return workspaces.map((workspace) => ({
+      return activeWorkspaces.map((workspace) => ({
         workspace,
         sessions: sessionsByWorkspaceId.get(workspace.id) ?? [],
       }))
     },
-    [agentSessions, draftSessionIds, workspaces],
+    [agentSessions, botSessionIds, botWorkspaceIds, draftSessionIds, workspaces],
   )
 
   /**
@@ -2263,14 +2295,14 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
   const archivedAgentSessionProjectGroups = React.useMemo(() => {
     if (viewMode !== 'archived') return []
     return groupArchivedAgentSessionsByProject({
-      sessions: agentSessions,
-      workspaces,
+      sessions: agentSessions.filter((s) => !s.sourceBotId && !botSessionIds.has(s.id)),
+      workspaces: workspaces.filter((workspace) => !botWorkspaceIds.has(workspace.id)),
       excludedSessionIds: draftSessionIds,
     }).map((group) => ({
       ...group,
       trees: buildAgentSessionTrees(group.sessions),
     }))
-  }, [agentSessions, draftSessionIds, viewMode, workspaces])
+  }, [agentSessions, botSessionIds, botWorkspaceIds, draftSessionIds, viewMode, workspaces])
 
   const handleRailModeSwitch = React.useCallback((targetMode: AppMode) => {
     setViewMode('active')
@@ -3381,6 +3413,9 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
           }}
         />
 
+        {/* Bot 区：折叠态只显示 Bot 头像，点击打开对应主会话。 */}
+        <BotSidebarSection collapsed onOpenBot={handleOpenBot} />
+
         {/* 底部只保留全局状态与账户入口，工作区工具统一从搜索下方进入。 */}
         <div className="flex flex-col items-center gap-0.5 py-2">
           {hasUpdate && (
@@ -3521,6 +3556,9 @@ export function LeftSidebar({ width, noTransition }: LeftSidebarProps): React.Re
           </TooltipContent>
         </Tooltip>
       </div>
+
+      {/* Proma Bot 区：常驻 Bot 列表，点击打开对应主会话。 */}
+      <BotSidebarSection collapsed={false} onOpenBot={handleOpenBot} />
 
       {/* 项目级组件：每一行直接打开对应的右侧工作区 Tab。 */}
       <div className="space-y-0.5 px-3 pb-0.5 pt-2">
