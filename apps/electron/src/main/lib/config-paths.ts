@@ -6,7 +6,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { join, basename } from 'node:path'
+import { join, basename, resolve } from 'node:path'
 import { mkdirSync, existsSync, cpSync, rmSync, readdirSync, readFileSync, copyFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { rmSyncWithRetry } from './fs-retry'
@@ -46,10 +46,14 @@ export function getConfigDirName(): string {
  * 获取配置目录路径
  *
  * 开发模式返回 ~/.proma-dev/，正式版本返回 ~/.proma/。
+ * 环境变量 PROMA_CONFIG_DIR（绝对路径）可整体覆盖配置目录位置。
  * 如果目录不存在则自动创建。
  */
 export function getConfigDir(): string {
-  const configDir = join(homedir(), getConfigDirName())
+  const override = process.env.PROMA_CONFIG_DIR?.trim()
+  const configDir = override && override.length > 0
+    ? resolve(override)
+    : join(homedir(), getConfigDirName())
 
   if (!existsSync(configDir)) {
     mkdirSync(configDir, { recursive: true })
@@ -860,4 +864,78 @@ export function getAutomationsPath(): string {
 /** 获取任务/日程 SQLite 数据库路径。 */
 export function getPlanningDatabasePath(): string {
   return join(getConfigDir(), 'planning.db')
+}
+
+// ===== Proma Bot 配置路径 =====
+
+/** 获取 Bot 根目录 ~/.proma/bots/（不存在则创建）。 */
+export function getBotsRootDir(): string {
+  const dir = join(getConfigDir(), 'bots')
+
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true })
+    console.log(`[配置] 已创建 Bot 数据目录: ${dir}`)
+  }
+
+  return dir
+}
+
+/** 获取指定 owner 的 Bot 目录 ~/.proma/bots/{ownerId}/（不存在则创建）。 */
+export function getBotsOwnerDir(ownerId: string): string {
+  const dir = join(getBotsRootDir(), ownerId)
+
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true })
+  }
+
+  return dir
+}
+
+/** 获取指定 Bot 的目录结构（root/sessionDir/workDir/agentDir/libraryRoot/taskRoot）。 */
+export function getBotDir(ownerId: string, botId: string): {
+  root: string
+  sessionDir: string
+  workDir: string
+  agentDir: string
+  libraryRoot: string
+  taskRoot: string
+} {
+  const root = join(getBotsOwnerDir(ownerId), botId)
+
+  if (!existsSync(root)) {
+    mkdirSync(root, { recursive: true })
+  }
+
+  return {
+    root,
+    sessionDir: join(root, 'sessions'),
+    workDir: join(root, 'work'),
+    agentDir: join(root, 'agent'),
+    libraryRoot: join(root, 'library'),
+    taskRoot: join(root, 'tasks'),
+  }
+}
+
+/** 获取指定 Bot 的资料库根目录（不存在则创建）。 */
+export function getBotLibraryRoot(ownerId: string, botId: string): string {
+  const dir = getBotDir(ownerId, botId).libraryRoot
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+/** 获取指定 Bot 的任务根目录（不存在则创建）。 */
+export function getBotTasksRoot(ownerId: string, botId: string): string {
+  const dir = getBotDir(ownerId, botId).taskRoot
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+/** 获取指定 owner 的 Bot 目录档案文件路径（catalog.json）。 */
+export function getBotsCatalogPath(ownerId: string): string {
+  return join(getBotsOwnerDir(ownerId), 'catalog.json')
+}
+
+/** 获取 Bot 索引文件路径（旧版 bots.json，迁移用）。 */
+export function getBotsPath(): string {
+  return join(getConfigDir(), 'bots.json')
 }
