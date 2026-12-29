@@ -560,6 +560,35 @@ export function getMcpApiKeyEnvironment(
   return { [credential.envName]: credential.value }
 }
 
+/**
+ * 读取「连接」目录里已保存的 API Key，供主进程原生能力复用（例如内置 WebSearch）。
+ * 先命中当前工作区，再扫描其他工作区的同名服务，保证用户在连接卡片里填过一次 Key，
+ * 远程 MCP 卡片与原生检索两处都能用。真实 Key 只在主进程内使用，不下发渲染进程。
+ */
+export function findSavedMcpApiKey(
+  serverNames: readonly string[],
+  preferredWorkspaceSlug?: string,
+): { value: string; headerName: string } | undefined {
+  const names = serverNames.map((name) => name.trim()).filter(Boolean)
+  if (names.length === 0) return undefined
+  const usable = (credential: McpCredential | undefined): credential is McpApiKeyCredential =>
+    isMcpApiKeyCredential(credential!) && typeof credential!.value === 'string' && credential!.value.trim().length > 0
+  for (const serverName of names) {
+    if (!preferredWorkspaceSlug) break
+    const credential = readCredential(preferredWorkspaceSlug, serverName)
+    if (usable(credential)) return { value: credential.value, headerName: credential.headerName }
+  }
+  // 工作区凭证按 `slug:serverName` 存放；跨工作区兜底扫描，避免切换工作区后误报未配置
+  const suffixes = names.map((name) => `:${name}`)
+  const file = readCredentialFile()
+  for (const [key, encrypted] of Object.entries(file.credentials)) {
+    if (!suffixes.some((suffix) => key.endsWith(suffix))) continue
+    const credential = decryptCredential(encrypted)
+    if (usable(credential)) return { value: credential.value, headerName: credential.headerName }
+  }
+  return undefined
+}
+
 /** Resolve a current authentication header for a configured remote MCP without exposing its token to the renderer. */
 export async function getMcpOAuthHeaders(workspaceSlug: string, serverName: string, serverUrl: string): Promise<Record<string, string> | undefined> {
   let credential = readCredential(workspaceSlug, serverName)
